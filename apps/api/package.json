@@ -13,7 +13,8 @@
     "test": "vitest run src --exclude src/integration/**",
     "test:integration": "vitest run src/integration",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed:sandbox": "tsx src/db/seed-sandbox.ts"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",

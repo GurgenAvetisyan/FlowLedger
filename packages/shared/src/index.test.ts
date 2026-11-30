@@ -6,6 +6,10 @@ import {
   registerRequestSchema,
   readinessResponseSchema,
   membershipRoleSchema,
+  dashboardMetricsSchema,
+  monetaryValueSchema,
+  paymentListQuerySchema,
+  positiveMonetaryValueSchema,
 } from "./index.js";
 
 describe("shared operational schemas", () => {
@@ -46,6 +50,64 @@ describe("shared operational schemas", () => {
     for (const state of invalidStates) {
       expect(readinessResponseSchema.safeParse(state).success).toBe(false);
     }
+  });
+});
+
+describe("shared payment contracts", () => {
+  it("preserves exact monetary values as canonical decimal integer strings", () => {
+    expect(monetaryValueSchema.parse("9007199254740993000")).toBe("9007199254740993000");
+    for (const value of ["-1", "1.25", "01", "", 100]) {
+      expect(monetaryValueSchema.safeParse(value).success).toBe(false);
+    }
+    expect(positiveMonetaryValueSchema.safeParse("0").success).toBe(false);
+  });
+
+  it("parses allowlisted payment filters and rejects invalid sorting", () => {
+    expect(
+      paymentListQuerySchema.parse({
+        status: "pending,succeeded",
+        paymentMethod: "card",
+        page: "2",
+      }),
+    ).toMatchObject({
+      status: ["pending", "succeeded"],
+      paymentMethod: ["card"],
+      sort: "created_at",
+      direction: "desc",
+      page: 2,
+      pageSize: 25,
+    });
+    expect(paymentListQuerySchema.safeParse({ sort: "customer_email" }).success).toBe(false);
+  });
+
+  it("represents an unavailable success rate explicitly", () => {
+    const parsed = dashboardMetricsSchema.parse({
+      merchantId: "00000000-0000-4000-8000-000000000001",
+      currency: "USD",
+      interval: {
+        start: "2026-01-01T00:00:00.000Z",
+        end: "2026-01-02T00:00:00.000Z",
+      },
+      grossRevenueMinor: "0",
+      netRevenueMinor: "0",
+      totalFeesMinor: "0",
+      totalPayments: 0,
+      successfulPayments: 0,
+      failedPayments: 0,
+      pendingPayments: 0,
+      successRate: null,
+      previousPeriod: {
+        grossRevenueMinor: "0",
+        netRevenueMinor: "0",
+        totalPayments: 0,
+        grossRevenueChangePercent: null,
+        totalPaymentsChangePercent: null,
+      },
+      revenueByDay: [{ date: "2026-01-01", grossRevenueMinor: "0" }],
+      paymentMethodDistribution: [],
+      recentPayments: [],
+    });
+    expect(parsed.successRate).toBeNull();
   });
 });
 

@@ -3,18 +3,20 @@
 ## Purpose and product boundary
 
 FlowLedger is a modular-monolith demonstration of a secure merchant workspace. Its implemented
-server-side domains are identity, authentication, users, merchants, and merchant memberships.
-Payments, cryptocurrency, AI, ledgers, and financial reporting are planned product areas rather
-than current capabilities. FlowLedger is not a production-ready financial platform. New modules
-and architecture changes require explicit approval and documentation before implementation.
+server-side domains are identity, authentication, users, merchants, merchant memberships, sandbox
+payments, payment status history, and merchant analytics. External payment processing,
+cryptocurrency, AI, and general-ledger accounting are planned product areas rather than current
+capabilities. FlowLedger is not a production-ready financial platform. New modules and
+architecture changes require explicit approval and documentation before implementation.
 
 ## Workspace boundaries
 
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
 - `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
-  modules. Its `auth`, `users`, and `merchants` modules own the implemented server-side domains. App
-  initialization is separate from the process entrypoint so dependencies can be injected in tests.
+  modules. Its `auth`, `users`, `merchants`, and `payments` modules own the implemented server-side
+  domains. App initialization is separate from the process entrypoint so dependencies can be
+  injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
@@ -47,15 +49,17 @@ infrastructure failures must not enter logs or client responses; Pino redaction 
 credential-bearing fields. Passwords use Argon2id, and authentication state is held in bounded
 Redis-backed sessions rather than browser storage.
 
-When financial schemas are approved, monetary values must use PostgreSQL `numeric` with an explicit
-precision and scale or integer minor units, paired with a decimal-safe application representation.
-JavaScript floating-point arithmetic is forbidden for money.
+Payment amounts and fees use PostgreSQL `bigint` integer minor units. The API serializes money as
+canonical decimal integer strings, and the frontend formats those strings through `BigInt`.
+JavaScript floating-point arithmetic is forbidden for monetary values. Percentages are derived only
+after exact integer aggregation.
 
 Every merchant-owned record must carry an immutable merchant boundary and every data-access
-operation must scope by merchant. Current merchant reads join through `merchant_members` and scope
-by the authenticated user. IDs alone are not authorization. Cross-merchant access is denied as
-not-found to avoid existence disclosure. Database policies may supplement, but never replace,
-application authorization. See [database.md](database.md), [authentication.md](authentication.md),
+operation must scope by merchant. Merchant and payment reads join through `merchant_members`, scope
+by the authenticated user, and require an active merchant. IDs alone are not authorization.
+Cross-merchant access is denied as not-found to avoid existence disclosure. Database policies may
+supplement, but never replace, application authorization. See [database.md](database.md),
+[payments.md](payments.md), [analytics.md](analytics.md), [authentication.md](authentication.md),
 and [security.md](security.md).
 
 ## Testing strategy

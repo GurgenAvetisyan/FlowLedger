@@ -10,6 +10,8 @@ import { LoginRateLimiter } from "./modules/auth/rate-limit.js";
 import { BoundedRedisSessionStore } from "./modules/auth/session-store.js";
 import { configureMerchantRoutes } from "./modules/merchants/routes.js";
 import { DrizzleMerchantRepository } from "./modules/merchants/repository.js";
+import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
+import { configurePaymentRoutes } from "./modules/payments/routes.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
 import { createRedis } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
@@ -31,6 +33,7 @@ export function createProductionRuntime(config: AppConfig) {
   });
   const authRepository = new DrizzleAuthRepository(database.db);
   const merchantRepository = new DrizzleMerchantRepository(database.db);
+  const paymentRepository = new DrizzlePaymentRepository(database.db);
   const sessionStore = new BoundedRedisSessionStore(
     redis.client,
     "flowledger:session:",
@@ -72,6 +75,7 @@ export function createProductionRuntime(config: AppConfig) {
         secureCookies: config.NODE_ENV === "production",
       });
       configureMerchantRoutes(router, merchantRepository);
+      configurePaymentRoutes(router, paymentRepository);
     },
   });
 

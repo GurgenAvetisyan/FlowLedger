@@ -1,0 +1,47 @@
+# Merchant analytics
+
+`GET /api/v1/merchants/:merchantId/dashboard` returns USD analytics for an authorized active
+merchant. It accepts `7d`, `30d`, and `90d` presets or explicit `start` and `end` dates up to 90
+days. Intervals use UTC and are half-open: the start is included and the end is excluded.
+
+## Metric definitions
+
+- **Gross revenue:** successful payment amounts whose `succeeded_at` falls in the interval.
+- **Net revenue:** gross revenue minus fees on those successful payments.
+- **Processing fees:** fees on successful payments counted as revenue.
+- **Total payments:** payments whose `created_at` falls in the interval.
+- **Status counts:** current status for the cohort created in the interval. Pending includes
+  `pending` and `processing`.
+- **Success rate:** succeeded divided by succeeded plus failed for the created-at cohort. Pending,
+  processing, and expired payments are excluded. The value is `null` when the denominator is zero.
+- **Previous period:** the immediately preceding interval of equal duration. Percentage change is
+  `null` when the previous value is zero, avoiding an infinite or misleading percentage.
+- **Daily revenue:** successful amount grouped by UTC completion day; missing dates are returned as
+  exact zero values.
+- **Payment-method distribution:** successful payments grouped by method and completion interval.
+
+Created-at transaction metrics and succeeded-at revenue metrics intentionally answer different
+questions. A payment created before the selected interval but completed inside it contributes to
+revenue, not to the interval's created-at cohort.
+
+## Correctness and query design
+
+PostgreSQL performs sums, filtered counts, date grouping, and method grouping. Monetary aggregates
+remain `bigint` and are serialized as decimal strings. All aggregate queries apply the same
+merchant, membership, active-merchant, currency, and interval constraints. Dashboard reads run in
+a read-only repeatable-read transaction so summary, series, distribution, and recent rows share a
+coherent snapshot.
+
+The revenue index begins with merchant and currency and includes completion time. Creation-time,
+status, and stable-pagination indexes support cohort counts and recent records. The API fills the
+bounded date series after PostgreSQL aggregation; it does not load all payments into application
+memory and performs no per-payment follow-up query.
+
+Redis caching is intentionally absent. The current workload does not justify cache invalidation
+complexity, and direct PostgreSQL reads preserve straightforward authorization and consistency.
+
+## Known limitations
+
+Analytics currently support USD only, use current payment status rather than historical
+as-of-status reconstruction, and do not account for refunds, disputes, settlement timing, tax, or
+foreign exchange. Sandbox records are fictional and are not provider-confirmed financial activity.

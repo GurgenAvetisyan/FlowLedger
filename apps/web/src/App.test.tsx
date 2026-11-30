@@ -112,7 +112,7 @@ describe("authenticated application shell", () => {
     expect(await screen.findByRole("heading", { name: "Transactions" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
     expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("link", { name: "Customers" }).at(-1)!);
+    fireEvent.click(screen.getAllByRole("link", { name: "Customers" })[0]!);
     expect(await screen.findByRole("heading", { name: "Customers" })).toBeInTheDocument();
   });
 

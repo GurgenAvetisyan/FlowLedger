@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { DashboardPage } from "@/pages/dashboard-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { PlaceholderPage, type PlaceholderPageName } from "@/pages/placeholder-page";
+import { TransactionsPage } from "@/pages/transactions-page";
 
 function PageTransition({ page }: { page: ReactNode }) {
   const reduceMotion = useReducedMotion();
@@ -31,7 +32,7 @@ export default function ProtectedApp() {
       <Routes location={location} key={location.pathname}>
         <Route element={<AppShell />}>
           <Route index element={<PageTransition page={<DashboardPage />} />} />
-          <Route path="transactions" element={<PlaceholderRoute page="transactions" />} />
+          <Route path="transactions" element={<PageTransition page={<TransactionsPage />} />} />
           <Route path="payment-links" element={<PlaceholderRoute page="payment-links" />} />
           <Route path="customers" element={<PlaceholderRoute page="customers" />} />
           <Route path="crypto" element={<PlaceholderRoute page="crypto" />} />

@@ -104,6 +104,165 @@ export const errorResponseSchema = z
   })
   .strict();
 
+export const paymentStatusSchema = z.enum([
+  "pending",
+  "processing",
+  "succeeded",
+  "failed",
+  "expired",
+]);
+export const paymentMethodSchema = z.enum(["card", "bank_transfer", "crypto"]);
+export const paymentProviderSchema = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
+export const monetaryValueSchema = z.string().regex(/^(0|[1-9]\d*)$/);
+export const positiveMonetaryValueSchema = monetaryValueSchema.refine(
+  (value) => BigInt(value) > 0n,
+  "Amount must be positive",
+);
+export const paymentEventTypeSchema = z.enum(["created", "status_changed"]);
+export const paymentSortSchema = z.enum(["created_at", "amount"]);
+export const sortDirectionSchema = z.enum(["asc", "desc"]);
+export const dashboardPresetSchema = z.enum(["7d", "30d", "90d"]);
+export const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const paymentSummarySchema = z
+  .object({
+    id: z.string().uuid(),
+    merchantId: z.string().uuid(),
+    reference: z.string().min(1).max(64),
+    amountMinor: positiveMonetaryValueSchema,
+    feeMinor: monetaryValueSchema,
+    netAmountMinor: monetaryValueSchema,
+    currency: currencyCodeSchema,
+    status: paymentStatusSchema,
+    paymentMethod: paymentMethodSchema,
+    provider: paymentProviderSchema,
+    customerName: z.string().max(120).nullable(),
+    customerEmail: emailSchema.nullable(),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+    succeededAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+export const paymentEventSchema = z
+  .object({
+    id: z.string().uuid(),
+    paymentId: z.string().uuid(),
+    previousStatus: paymentStatusSchema.nullable(),
+    newStatus: paymentStatusSchema,
+    eventType: paymentEventTypeSchema,
+    createdAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+export const paymentDetailsSchema = paymentSummarySchema
+  .extend({
+    events: z.array(paymentEventSchema),
+  })
+  .strict();
+
+export const revenuePointSchema = z
+  .object({
+    date: isoDateSchema,
+    grossRevenueMinor: monetaryValueSchema,
+  })
+  .strict();
+
+export const paymentMethodDistributionSchema = z
+  .object({
+    paymentMethod: paymentMethodSchema,
+    paymentCount: z.number().int().nonnegative(),
+    grossRevenueMinor: monetaryValueSchema,
+  })
+  .strict();
+
+export const dashboardComparisonSchema = z
+  .object({
+    grossRevenueMinor: monetaryValueSchema,
+    netRevenueMinor: monetaryValueSchema,
+    totalPayments: z.number().int().nonnegative(),
+    grossRevenueChangePercent: z.number().finite().nullable(),
+    totalPaymentsChangePercent: z.number().finite().nullable(),
+  })
+  .strict();
+
+export const dashboardMetricsSchema = z
+  .object({
+    merchantId: z.string().uuid(),
+    currency: currencyCodeSchema,
+    interval: z
+      .object({
+        start: z.string().datetime({ offset: true }),
+        end: z.string().datetime({ offset: true }),
+      })
+      .strict(),
+    grossRevenueMinor: monetaryValueSchema,
+    netRevenueMinor: monetaryValueSchema,
+    totalFeesMinor: monetaryValueSchema,
+    totalPayments: z.number().int().nonnegative(),
+    successfulPayments: z.number().int().nonnegative(),
+    failedPayments: z.number().int().nonnegative(),
+    pendingPayments: z.number().int().nonnegative(),
+    successRate: z.number().min(0).max(100).nullable(),
+    previousPeriod: dashboardComparisonSchema,
+    revenueByDay: z.array(revenuePointSchema),
+    paymentMethodDistribution: z.array(paymentMethodDistributionSchema),
+    recentPayments: z.array(paymentSummarySchema),
+  })
+  .strict();
+
+const paymentStatusListSchema = z
+  .string()
+  .transform((value) => value.split(",").filter(Boolean))
+  .pipe(z.array(paymentStatusSchema).min(1));
+const paymentMethodListSchema = z
+  .string()
+  .transform((value) => value.split(",").filter(Boolean))
+  .pipe(z.array(paymentMethodSchema).min(1));
+
+export const dashboardQuerySchema = z
+  .object({
+    preset: dashboardPresetSchema.optional(),
+    start: isoDateSchema.optional(),
+    end: isoDateSchema.optional(),
+    currency: z.literal("USD").default("USD"),
+  })
+  .strict()
+  .refine((value) => !(value.preset && (value.start || value.end)), {
+    message: "Use either a preset or explicit dates",
+  })
+  .refine((value) => (!value.start && !value.end) || Boolean(value.start && value.end), {
+    message: "Both start and end are required",
+  });
+
+export const paymentListQuerySchema = z
+  .object({
+    search: z.string().trim().min(1).max(100).optional(),
+    status: paymentStatusListSchema.optional(),
+    paymentMethod: paymentMethodListSchema.optional(),
+    currency: currencyCodeSchema.optional(),
+    start: isoDateSchema.optional(),
+    end: isoDateSchema.optional(),
+    sort: paymentSortSchema.default("created_at"),
+    direction: sortDirectionSchema.default("desc"),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  })
+  .strict()
+  .refine((value) => (!value.start && !value.end) || Boolean(value.start && value.end), {
+    message: "Both start and end are required",
+  });
+
+export const paymentListResponseSchema = z
+  .object({
+    items: z.array(paymentSummarySchema),
+    total: z.number().int().nonnegative(),
+    page: z.number().int().positive(),
+    pageSize: z.number().int().positive(),
+    totalPages: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type ReadinessResponse = z.infer<typeof readinessResponseSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
@@ -114,3 +273,13 @@ export type Membership = z.infer<typeof membershipSchema>;
 export type AuthResponse = z.infer<typeof authResponseSchema>;
 export type CsrfResponse = z.infer<typeof csrfResponseSchema>;
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
+export type PaymentStatus = z.infer<typeof paymentStatusSchema>;
+export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
+export type PaymentSummary = z.infer<typeof paymentSummarySchema>;
+export type PaymentDetails = z.infer<typeof paymentDetailsSchema>;
+export type PaymentEvent = z.infer<typeof paymentEventSchema>;
+export type DashboardMetrics = z.infer<typeof dashboardMetricsSchema>;
+export type DashboardQuery = z.infer<typeof dashboardQuerySchema>;
+export type DashboardPreset = z.infer<typeof dashboardPresetSchema>;
+export type PaymentListQuery = z.infer<typeof paymentListQuerySchema>;
+export type PaymentListResponse = z.infer<typeof paymentListResponseSchema>;

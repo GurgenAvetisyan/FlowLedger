@@ -1,12 +1,13 @@
 # FlowLedger
 
 FlowLedger is a portfolio fintech SaaS application for exploring secure merchant workspace
-architecture. It provides account registration, Redis-backed sessions, merchant memberships, and
-a responsive sandbox dashboard backed by a TypeScript modular monolith.
+architecture. It provides account registration, Redis-backed sessions, merchant memberships,
+database-backed sandbox payment analytics, and transaction inspection in a TypeScript modular
+monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
-Dashboard financial data is fictional, and payment processing, cryptocurrency operations, and AI
-analysis are not implemented.
+Financial records are explicitly fictional sandbox data. External payment processing,
+cryptocurrency operations, and AI analysis are not implemented.
 
 ## Current functionality
 
@@ -16,7 +17,9 @@ analysis are not implemented.
 - PostgreSQL users, merchants, and role-bearing merchant memberships
 - Membership-scoped merchant reads that prevent cross-tenant access
 - Responsive authenticated workspace with light, dark, and system themes
-- Clearly labelled static sandbox metrics and transaction examples
+- Merchant-scoped dashboard analytics with exact integer-minor-unit calculations
+- Searchable, filterable, sortable, paginated sandbox transactions with status history
+- Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 
 ## Technology stack
@@ -38,6 +41,12 @@ FlowLedger is a modular monolith in a pnpm workspace:
 
 Application dependencies point toward shared contracts; the applications do not import each other.
 See [docs/architecture.md](docs/architecture.md) for decisions and trade-offs.
+
+## Interface
+
+![Merchant analytics dashboard](docs/screenshots/merchant-dashboard-desktop.png)
+
+![Mobile transaction management](docs/screenshots/transactions-mobile-375.png)
 
 ## Prerequisites
 
@@ -100,6 +109,7 @@ docker build --target production -f apps/web/Dockerfile -t flowledger-web:local 
 - `pnpm audit:prod` — apply the same policy to production dependencies
 - `pnpm --filter @flowledger/api db:generate` — generate Drizzle migrations
 - `pnpm --filter @flowledger/api db:migrate` — apply Drizzle migrations
+- `pnpm --filter @flowledger/api db:seed:sandbox` — seed an explicitly selected development merchant
 
 ## Environment variables
 
@@ -143,14 +153,26 @@ pnpm test:integration
 ```
 
 The integration suite resets the test database's `public` schema; never point it at development or
-production data. See [docs/database.md](docs/database.md), [docs/authentication.md](docs/authentication.md),
-and [docs/security.md](docs/security.md).
+production data. See [docs/database.md](docs/database.md), [docs/payments.md](docs/payments.md),
+[docs/analytics.md](docs/analytics.md), [docs/authentication.md](docs/authentication.md), and
+[docs/security.md](docs/security.md).
+
+To populate one authorized development merchant with fictional records:
+
+```sh
+NODE_ENV=development \
+SANDBOX_MERCHANT_ID=<merchant-uuid> \
+pnpm --filter @flowledger/api db:seed:sandbox
+```
+
+The command requires an explicit merchant, refuses production execution, and leaves existing
+payments unchanged when repeated.
 
 ## Product boundaries and roadmap
 
-Authentication and merchant membership data use the real API and database. Dashboard metrics,
-charts, transaction examples, and the remaining product routes are static sandbox UI and do not
-read business records. See [docs/design-system.md](docs/design-system.md).
+Authentication, merchant memberships, payment records, dashboard metrics, charts, transaction
+filters, and payment history use the API and PostgreSQL. All included payment records are fictional
+sandbox examples. See [docs/design-system.md](docs/design-system.md).
 
 Planned product areas include payment processing, payment links, customer management,
 cryptocurrency payments, and financial insights. They require separate domain models, threat
@@ -159,7 +181,6 @@ analysis, authorization rules, and integration design before implementation.
 ## Known limitations
 
 Email verification, password recovery, MFA, account recovery, audit events, secret/key rotation,
-production secret management, operational monitoring, backup automation, and production deployment
-are not implemented. Dashboard values and transaction details are static sandbox previews; only
-identity and merchant membership data are backed by the API. FlowLedger must not be used as a
-production financial platform.
+production secret management, operational monitoring, backup automation, production deployment,
+public payment creation, and external provider reconciliation are not implemented. FlowLedger must
+not be used as a production financial platform.

@@ -1,43 +1,75 @@
-import { revenueByDay } from "@/lib/dashboard-data";
+import type { DashboardMetrics } from "@flowledger/shared";
 import { CurrencyDisplay } from "@/components/shared";
 
 const width = 700;
 const height = 220;
-const padding = 24;
-const maximum = Math.max(...revenueByDay.map((point) => point.amountMinor));
-const points = revenueByDay
-  .map((point, index) => {
-    const x = padding + (index * (width - padding * 2)) / (revenueByDay.length - 1);
-    const y = height - padding - (point.amountMinor / maximum) * (height - padding * 2);
-    return `${x},${y}`;
-  })
-  .join(" ");
+const horizontalPadding = 64;
+const verticalPadding = 20;
 
-export function RevenueChart() {
+export function RevenueChart({
+  data,
+  currency,
+}: {
+  data: DashboardMetrics["revenueByDay"];
+  currency: string;
+}) {
+  const amounts = data.map((point) => BigInt(point.grossRevenueMinor));
+  const maximum = amounts.reduce((max, value) => (value > max ? value : max), 0n);
+  if (data.length === 0 || maximum === 0n) {
+    return (
+      <div className="grid min-h-52 place-items-center rounded-lg border border-dashed text-sm text-muted-foreground">
+        No successful payment revenue in this period.
+      </div>
+    );
+  }
+  const coordinates = data.map((point, index) => {
+    const x =
+      horizontalPadding + (index * (width - horizontalPadding * 2)) / Math.max(data.length - 1, 1);
+    const ratio = Number((BigInt(point.grossRevenueMinor) * 10_000n) / maximum) / 10_000;
+    const y = height - verticalPadding - ratio * (height - verticalPadding * 2);
+    return { x, y };
+  });
+  const points = coordinates.map(({ x, y }) => `${x},${y}`).join(" ");
+  const shortDate = (date: string) =>
+    new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(
+      new Date(`${date}T00:00:00Z`),
+    );
+  const axisValue = (line: number) =>
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      notation: "compact",
+      maximumFractionDigits: 0,
+    }).format((maximum * BigInt(3 - line)) / 3n / 100n);
   return (
     <figure>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full overflow-visible"
         role="img"
-        aria-labelledby="revenue-chart-title revenue-chart-description"
+        aria-label="Daily gross revenue"
+        aria-describedby="revenue-chart-description"
       >
-        <title id="revenue-chart-title">Sample sandbox revenue over the last seven days</title>
+        <title id="revenue-chart-title">Daily gross revenue</title>
         <desc id="revenue-chart-description">
-          Sample daily amounts rise from 1,840 dollars on Monday to 3,780 dollars on Sunday.
+          Gross revenue from successful payments for each day in the selected UTC period.
         </desc>
         {[0, 1, 2, 3].map((line) => {
-          const y = padding + (line * (height - padding * 2)) / 3;
+          const y = verticalPadding + (line * (height - verticalPadding * 2)) / 3;
           return (
-            <line
-              key={line}
-              x1={padding}
-              x2={width - padding}
-              y1={y}
-              y2={y}
-              className="stroke-border"
-              strokeDasharray="4 6"
-            />
+            <g key={line}>
+              <line
+                x1={horizontalPadding}
+                x2={width - horizontalPadding}
+                y1={y}
+                y2={y}
+                className="stroke-border"
+                strokeDasharray="4 6"
+              />
+              <text x="0" y={y + 4} className="fill-muted-foreground text-[11px]">
+                {axisValue(line)}
+              </text>
+            </g>
           );
         })}
         <polyline
@@ -48,29 +80,40 @@ export function RevenueChart() {
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {revenueByDay.map((point, index) => {
-          const [x = "0", y = "0"] = points.split(" ")[index]?.split(",") ?? [];
+        {data.map((point, index) => {
+          const coordinate = coordinates[index]!;
           return (
             <circle
-              key={point.day}
-              cx={x}
-              cy={y}
+              key={point.date}
+              cx={coordinate.x}
+              cy={coordinate.y}
               r="5"
               className="fill-background stroke-primary"
               strokeWidth="3"
-            />
+              tabIndex={0}
+            >
+              <title>
+                {shortDate(point.date)}: {point.grossRevenueMinor} minor units
+              </title>
+            </circle>
           );
         })}
       </svg>
-      <div className="mt-2 grid grid-cols-7 text-center text-xs text-muted-foreground">
-        {revenueByDay.map((point) => (
-          <span key={point.day}>{point.day}</span>
+      <div
+        className="mt-2 grid text-center text-xs text-muted-foreground"
+        style={{ gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))` }}
+      >
+        {data.map((point, index) => (
+          <span key={point.date} className={index % Math.ceil(data.length / 7) ? "sr-only" : ""}>
+            {shortDate(point.date)}
+          </span>
         ))}
       </div>
       <figcaption className="sr-only">
-        {revenueByDay.map((point) => (
-          <span key={point.day}>
-            {point.day}: <CurrencyDisplay amountMinor={point.amountMinor} />.{" "}
+        {data.map((point) => (
+          <span key={point.date}>
+            {shortDate(point.date)}:{" "}
+            <CurrencyDisplay amountMinor={point.grossRevenueMinor} currency={currency} />.{" "}
           </span>
         ))}
       </figcaption>

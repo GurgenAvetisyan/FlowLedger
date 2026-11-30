@@ -5,8 +5,9 @@ alwaysApply: false
 ---
 
 - Keep web, API, and shared contracts within their documented ownership boundaries.
-- Current server-side domains cover identity, sessions, users, merchants, and memberships.
-  Payments, cryptocurrency operations, and AI analysis require approved domain designs.
+- Current server-side domains cover identity, sessions, users, merchants, memberships, sandbox
+  payment records, status history, and merchant analytics. External payment processing,
+  cryptocurrency operations, and AI analysis require approved domain designs.
 - Obtain approval before changing deployment units, dependency direction, or module boundaries.
 - Keep API construction separate from process startup and dependencies injectable.
 - Keep liveness independent of infrastructure readiness; bound external operations and shutdowns.

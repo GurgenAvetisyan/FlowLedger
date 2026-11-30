@@ -31,11 +31,11 @@ disabled user or suspended merchant. A syntactically valid merchant ID that is a
 to another tenant returns `404` to avoid confirming its existence. Invalid input is rejected by
 boundary validation. Dependency failures are sanitized `503` responses.
 
-All current roles—`owner`, `admin`, and `viewer`—may read their memberships and active merchants.
-No role-dependent writes are implemented. Merchant repository queries include authenticated
-`userId` and join through `merchant_members`; a merchant UUID by itself never grants access. New
-merchant-owned tables and queries must carry and enforce the merchant boundary in the data-access
-layer and include negative cross-merchant coverage.
+All current roles—`owner`, `admin`, and `viewer`—may read their memberships, active merchants, and
+authorized merchant payment data. No public payment writes are implemented. Payment repository
+queries include authenticated `userId`, join through `merchant_members`, require an active
+merchant, and constrain payment records by merchant ID. A merchant or payment UUID by itself never
+grants access. Detail and event endpoints each enforce tenant isolation independently.
 
 ## Operational expectations
 
@@ -48,8 +48,8 @@ layer and include negative cross-merchant coverage.
   rate-limit identifiers to logs or clients.
 - Use a database ending in `_test` and a non-default Redis DB index for `pnpm test:integration`;
   that command resets the database's `public` schema.
-- Preserve exact decimals or integer minor units for any future money. Binary floating point is
-  forbidden for financial values.
+- Preserve `bigint` integer minor units and decimal-string API serialization for money. Binary
+  floating point is forbidden for financial values.
 
 ## Known gaps
 
@@ -59,6 +59,7 @@ management, and operational monitoring/alerting are missing. Production backup/r
 recovery, formal privacy/compliance controls, penetration testing, and incident response are also
 outside the current implementation.
 
-Payments, cryptocurrency operations, and AI analysis are not implemented. Dashboard metrics and
-transaction rows are fictional static data and must not be interpreted as processed financial
-activity.
+External payment processing, public payment mutation, cryptocurrency operations, and AI analysis
+are not implemented. Dashboard metrics and transaction rows are derived from fictional sandbox
+records and must not be interpreted as processed financial activity. Customer examples are
+fictional; raw provider credentials, card data, and private keys are neither stored nor returned.

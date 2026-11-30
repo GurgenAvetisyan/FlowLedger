@@ -8,6 +8,13 @@
       "when": 1796040294392,
       "tag": "0000_gifted_glorian",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796046991352,
+      "tag": "0001_flowery_infant_terrible",
+      "breakpoints": true
     }
   ]
 }

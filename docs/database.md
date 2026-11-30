@@ -1,7 +1,8 @@
 # Database
 
-The current schema persists identity and merchant membership data. It does not contain payment,
-ledger, transaction, cryptocurrency, or AI tables.
+The schema persists identity, merchant membership, sandbox payments, and payment status history.
+It does not contain a general ledger, external provider credentials, cryptocurrency transactions,
+or AI data.
 
 ## Schema
 
@@ -9,6 +10,8 @@ ledger, transaction, cryptocurrency, or AI tables.
 erDiagram
   USERS ||--o{ MERCHANT_MEMBERS : has
   MERCHANTS ||--o{ MERCHANT_MEMBERS : includes
+  MERCHANTS ||--o{ PAYMENTS : owns
+  PAYMENTS ||--o{ PAYMENT_EVENTS : records
   USERS {
     uuid id PK
     text email UK
@@ -36,6 +39,27 @@ erDiagram
     timestamptz created_at
     timestamptz updated_at
   }
+  PAYMENTS {
+    uuid id PK
+    uuid merchant_id FK
+    text reference UK
+    bigint amount_minor
+    bigint fee_minor
+    text currency
+    payment_status status
+    payment_method payment_method
+    text provider
+    timestamptz created_at
+    timestamptz succeeded_at
+  }
+  PAYMENT_EVENTS {
+    uuid id PK
+    uuid payment_id FK
+    payment_status previous_status
+    payment_status new_status
+    payment_event_type event_type
+    timestamptz created_at
+  }
 ```
 
 All IDs are generated UUIDs. All timestamps are PostgreSQL `timestamp with time zone`, stored as
@@ -53,6 +77,16 @@ merchant role lookup. Foreign-key indexes are explicit where current query patte
 All three roles currently have identical read permission. No role grants payment or write
 capabilities. Repository reads derive merchant access from the authenticated user's membership;
 deleting that membership removes read access immediately.
+
+`payments` stores positive `bigint` minor-unit amounts and nonnegative fees that cannot exceed the
+amount. Currency, public reference, provider identifier, customer fields, and succeeded timestamp
+consistency are database constrained. `payment_events` requires a null previous status for creation
+events and a distinct non-null previous status for transitions. Status updates lock the payment row
+and insert history in the same transaction. See [payments.md](payments.md) for the transition model.
+
+Indexes follow current access patterns: merchant plus creation time and ID for stable pagination,
+merchant plus status and creation time for filters, merchant/currency/succeeded time for revenue,
+merchant/amount/ID for amount sorting, and payment/time/ID for history.
 
 ## Migrations
 

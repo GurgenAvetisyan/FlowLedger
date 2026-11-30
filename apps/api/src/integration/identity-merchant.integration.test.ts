@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import session from "express-session";
@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BoundedRedisSessionStore } from "../modules/auth/session-store.js";
 import * as schema from "../db/schema.js";
 import { DrizzleAuthRepository, isDuplicateEmailError } from "../modules/users/repository.js";
+import { DrizzlePaymentRepository } from "../modules/payments/repository.js";
+import { InvalidPaymentTransitionError } from "../modules/payments/transitions.js";
 import { assertIsolatedIntegrationTargets } from "../testing/integration-safety.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -22,16 +24,94 @@ const pool = new pg.Pool({ connectionString: databaseUrl });
 const redis = createClient({ url: redisUrl });
 const database = drizzle(pool, { schema });
 const authRepository = new DrizzleAuthRepository(database);
+const paymentRepository = new DrizzlePaymentRepository(database);
 const redisKeys = new Set<string>();
+const migrationUserEmail = "migration-preservation@example.com";
+const migrationMerchantSlug = "migration-preservation";
+
+async function createPaymentTenant(merchantStatus: "active" | "suspended" = "active") {
+  const user = await pool.query<{ id: string }>(
+    "insert into users(email, first_name, last_name, password_hash) values ($1, $2, $3, $4) returning id",
+    [`payments-${randomUUID()}@example.com`, "Payment", "Tester", "hash"],
+  );
+  const merchant = await pool.query<{ id: string }>(
+    "insert into merchants(name, slug, default_currency, status) values ($1, $2, $3, $4) returning id",
+    ["Payment Store", `payment-store-${randomUUID()}`, "USD", merchantStatus],
+  );
+  const userId = user.rows[0]!.id;
+  const merchantId = merchant.rows[0]!.id;
+  await pool.query(
+    "insert into merchant_members(merchant_id, user_id, role) values ($1, $2, 'owner')",
+    [merchantId, userId],
+  );
+  return { userId, merchantId };
+}
+
+async function insertPayment(
+  merchantId: string,
+  values: {
+    amountMinor?: string;
+    feeMinor?: string;
+    currency?: string;
+    status?: "pending" | "processing" | "succeeded" | "failed" | "expired";
+    method?: "card" | "bank_transfer" | "crypto";
+    customerName?: string;
+    createdAt?: Date;
+    succeededAt?: Date;
+  } = {},
+) {
+  const status = values.status ?? "pending";
+  const createdAt = values.createdAt ?? new Date("2026-01-02T12:00:00Z");
+  const payment = await pool.query<{ id: string }>(
+    `insert into payments(
+       merchant_id, reference, amount_minor, fee_minor, currency, status,
+       payment_method, provider, customer_name, customer_email, created_at, updated_at, succeeded_at
+     ) values ($1, $2, $3, $4, $5, $6, $7, 'sandbox', $8, $9, $10, $10, $11)
+     returning id`,
+    [
+      merchantId,
+      `pay_test_${randomUUID().replaceAll("-", "")}`,
+      values.amountMinor ?? "10000",
+      values.feeMinor ?? "300",
+      values.currency ?? "USD",
+      status,
+      values.method ?? "card",
+      values.customerName ?? "Fictional Customer",
+      `customer-${randomUUID()}@example.com`,
+      createdAt,
+      status === "succeeded" ? (values.succeededAt ?? createdAt) : null,
+    ],
+  );
+  const paymentId = payment.rows[0]!.id;
+  await pool.query(
+    `insert into payment_events(payment_id, previous_status, new_status, event_type, created_at)
+     values ($1, null, $2, 'created', $3)`,
+    [paymentId, status, createdAt],
+  );
+  return paymentId;
+}
 
 describe("identity and merchant real infrastructure", () => {
   beforeAll(async () => {
     await pool.query("drop schema if exists public cascade; create schema public");
-    const migration = await readFile(
-      new URL("../../drizzle/0000_gifted_glorian.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(migration.replaceAll("--> statement-breakpoint", ""));
+    const migrationsDirectory = new URL("../../drizzle/", import.meta.url);
+    const migrations = (await readdir(migrationsDirectory))
+      .filter((name) => /^\d+_.+\.sql$/.test(name))
+      .sort();
+    for (const [index, name] of migrations.entries()) {
+      const migration = await readFile(new URL(name, migrationsDirectory), "utf8");
+      await pool.query(migration.replaceAll("--> statement-breakpoint", ""));
+      if (index === 0 && migrations.length > 1) {
+        await pool.query(
+          "insert into users(email, first_name, last_name, password_hash) values ($1, 'Migration', 'User', 'hash')",
+          [migrationUserEmail],
+        );
+        await pool.query(
+          "insert into merchants(name, slug, default_currency) values ('Migration Merchant', $1, 'USD')",
+          [migrationMerchantSlug],
+        );
+      }
+    }
     await redis.connect();
   });
 
@@ -49,6 +129,13 @@ describe("identity and merchant real infrastructure", () => {
       "select to_regclass('public.users') name",
     );
     expect(table.rows[0]?.name).toBe("users");
+    const preserved = await pool.query<{ users: string; merchants: string }>(
+      `select
+         (select count(*)::text from users where email = $1) users,
+         (select count(*)::text from merchants where slug = $2) merchants`,
+      [migrationUserEmail, migrationMerchantSlug],
+    );
+    expect(preserved.rows[0]).toEqual({ users: "1", merchants: "1" });
     await expect(
       pool.query(
         "insert into users(email, first_name, last_name, password_hash) values ($1, $2, $3, $4)",
@@ -198,5 +285,188 @@ describe("identity and merchant real infrastructure", () => {
       store.destroy("sid", (error) => (error ? reject(error) : resolve())),
     );
     expect(await redis.exists(`${prefix}sid`)).toBe(0);
+  });
+
+  it("applies payment migrations and enforces exact-money database constraints", async () => {
+    const { merchantId } = await createPaymentTenant();
+    const table = await pool.query<{ name: string | null }>(
+      "select to_regclass('public.payments') name",
+    );
+    expect(table.rows[0]?.name).toBe("payments");
+    await expect(
+      pool.query(
+        `insert into payments(merchant_id, reference, amount_minor, fee_minor, currency, payment_method, provider)
+         values ($1, $2, 0, 0, 'USD', 'card', 'sandbox')`,
+        [merchantId, `pay_test_${randomUUID().replaceAll("-", "")}`],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      pool.query(
+        `insert into payments(merchant_id, reference, amount_minor, fee_minor, currency, payment_method, provider)
+         values ($1, $2, 100, 101, 'USD', 'card', 'sandbox')`,
+        [merchantId, `pay_test_${randomUUID().replaceAll("-", "")}`],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    const paymentId = await insertPayment(merchantId, {
+      amountMinor: "9007199254740993",
+      feeMinor: "1",
+    });
+    const stored = await pool.query<{ amount: string }>(
+      "select amount_minor::text amount from payments where id = $1",
+      [paymentId],
+    );
+    expect(stored.rows[0]?.amount).toBe("9007199254740993");
+  });
+
+  it("serializes concurrent terminal transitions and records history transactionally", async () => {
+    const { merchantId } = await createPaymentTenant();
+    const paymentId = await insertPayment(merchantId);
+    const outcomes = await Promise.allSettled([
+      paymentRepository.transition(
+        merchantId,
+        paymentId,
+        "succeeded",
+        new Date("2026-01-03T00:00:00Z"),
+      ),
+      paymentRepository.transition(
+        merchantId,
+        paymentId,
+        "failed",
+        new Date("2026-01-03T00:00:01Z"),
+      ),
+    ]);
+    expect(outcomes.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    const rejection = outcomes.find(({ status }) => status === "rejected");
+    expect(rejection).toMatchObject({ reason: expect.any(InvalidPaymentTransitionError) });
+    const result = await pool.query<{ status: string; event_count: string }>(
+      `select p.status, count(pe.id)::text event_count
+       from payments p join payment_events pe on pe.payment_id = p.id
+       where p.id = $1 group by p.status`,
+      [paymentId],
+    );
+    expect(["succeeded", "failed"]).toContain(result.rows[0]?.status);
+    expect(result.rows[0]?.event_count).toBe("2");
+    await expect(
+      paymentRepository.transition(merchantId, paymentId, "processing"),
+    ).rejects.toBeInstanceOf(InvalidPaymentTransitionError);
+  });
+
+  it("calculates merchant analytics with exact cohort, currency, and UTC interval semantics", async () => {
+    const { userId, merchantId } = await createPaymentTenant();
+    const interval = {
+      start: new Date("2026-01-01T00:00:00Z"),
+      end: new Date("2026-01-04T00:00:00Z"),
+    };
+    await insertPayment(merchantId, {
+      amountMinor: "9007199254740993",
+      feeMinor: "93",
+      status: "succeeded",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      succeededAt: new Date("2026-01-02T10:00:00Z"),
+    });
+    await insertPayment(merchantId, {
+      amountMinor: "2000",
+      feeMinor: "20",
+      status: "failed",
+      createdAt: new Date("2026-01-02T11:00:00Z"),
+    });
+    await insertPayment(merchantId, {
+      status: "pending",
+      createdAt: new Date("2026-01-03T23:59:59Z"),
+    });
+    await insertPayment(merchantId, {
+      status: "expired",
+      createdAt: new Date("2026-01-02T12:00:00Z"),
+    });
+    await insertPayment(merchantId, {
+      currency: "EUR",
+      status: "succeeded",
+      createdAt: new Date("2026-01-02T12:00:00Z"),
+      succeededAt: new Date("2026-01-02T12:00:00Z"),
+    });
+    await insertPayment(merchantId, {
+      status: "succeeded",
+      createdAt: interval.end,
+      succeededAt: interval.end,
+    });
+    const result = await paymentRepository.dashboard(userId, merchantId, {
+      interval,
+      currency: "USD",
+    });
+    expect(result.access).toBe("authorized");
+    if (result.access !== "authorized") throw new Error("Expected authorized analytics");
+    expect(result.value).toMatchObject({
+      grossRevenueMinor: "9007199254740993",
+      netRevenueMinor: "9007199254740900",
+      totalFeesMinor: "93",
+      totalPayments: 4,
+      successfulPayments: 1,
+      failedPayments: 1,
+      pendingPayments: 1,
+      successRate: 50,
+      previousPeriod: {
+        grossRevenueMinor: "0",
+        grossRevenueChangePercent: null,
+        totalPaymentsChangePercent: null,
+      },
+    });
+    expect(result.value.revenueByDay).toEqual([
+      { date: "2026-01-01", grossRevenueMinor: "0" },
+      { date: "2026-01-02", grossRevenueMinor: "9007199254740993" },
+      { date: "2026-01-03", grossRevenueMinor: "0" },
+    ]);
+  });
+
+  it("keeps list, detail, history, and suspended-merchant reads tenant scoped", async () => {
+    const first = await createPaymentTenant();
+    const second = await createPaymentTenant();
+    const suspended = await createPaymentTenant("suspended");
+    const firstPayment = await insertPayment(first.merchantId, {
+      customerName: "Searchable Fiction",
+      amountMinor: "500",
+    });
+    await insertPayment(first.merchantId, { amountMinor: "500" });
+    const secondPayment = await insertPayment(second.merchantId, { amountMinor: "999999" });
+
+    const list = await paymentRepository.list(first.userId, first.merchantId, {
+      search: "Searchable",
+      sort: "amount",
+      direction: "asc",
+      page: 1,
+      pageSize: 1,
+    });
+    expect(list.access).toBe("authorized");
+    if (list.access !== "authorized") throw new Error("Expected authorized list");
+    expect(list.value).toMatchObject({ total: 1, totalPages: 1 });
+    expect(list.value.items[0]?.id).toBe(firstPayment);
+
+    expect(await paymentRepository.detail(first.userId, first.merchantId, secondPayment)).toEqual({
+      access: "authorized",
+      value: undefined,
+    });
+    expect(await paymentRepository.events(first.userId, first.merchantId, secondPayment)).toEqual({
+      access: "authorized",
+      value: undefined,
+    });
+    expect(
+      (
+        await paymentRepository.list(first.userId, second.merchantId, {
+          sort: "created_at",
+          direction: "desc",
+          page: 1,
+          pageSize: 25,
+        })
+      ).access,
+    ).toBe("not_found");
+    expect(
+      (
+        await paymentRepository.list(suspended.userId, suspended.merchantId, {
+          sort: "created_at",
+          direction: "desc",
+          page: 1,
+          pageSize: 25,
+        })
+      ).access,
+    ).toBe("suspended");
   });
 });

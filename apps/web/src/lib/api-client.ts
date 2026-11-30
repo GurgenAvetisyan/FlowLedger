@@ -1,11 +1,18 @@
 import {
   authResponseSchema,
   csrfResponseSchema,
+  dashboardMetricsSchema,
   errorResponseSchema,
+  paymentDetailsSchema,
+  paymentEventSchema,
+  paymentListResponseSchema,
   type AuthResponse,
+  type DashboardQuery,
   type LoginRequest,
+  type PaymentListQuery,
   type RegisterRequest,
 } from "@flowledger/shared";
+import { z } from "zod";
 import type { ZodType } from "zod";
 
 export class ApiError extends Error {
@@ -65,4 +72,46 @@ export const authApi = {
   login: (input: LoginRequest) => authMutation("/api/v1/auth/login", input),
   register: (input: RegisterRequest) => authMutation("/api/v1/auth/register", input),
   logout: () => authMutation("/api/v1/auth/logout"),
+};
+
+function queryString(values: Record<string, string | number | string[] | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined || value === "") continue;
+    search.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  const result = search.toString();
+  return result ? `?${result}` : "";
+}
+
+export const paymentQueryKeys = {
+  all: ["merchant-payments"] as const,
+  dashboard: (merchantId: string, query: DashboardQuery) =>
+    [...paymentQueryKeys.all, merchantId, "dashboard", query] as const,
+  list: (merchantId: string, query: PaymentListQuery) =>
+    [...paymentQueryKeys.all, merchantId, "list", query] as const,
+  detail: (merchantId: string, paymentId: string) =>
+    [...paymentQueryKeys.all, merchantId, "detail", paymentId] as const,
+  events: (merchantId: string, paymentId: string) =>
+    [...paymentQueryKeys.all, merchantId, "events", paymentId] as const,
+};
+
+export const paymentsApi = {
+  dashboard: (merchantId: string, query: DashboardQuery) =>
+    request(
+      `/api/v1/merchants/${merchantId}/dashboard${queryString({ ...query })}`,
+      dashboardMetricsSchema,
+    ),
+  list: (merchantId: string, query: PaymentListQuery) =>
+    request(
+      `/api/v1/merchants/${merchantId}/payments${queryString({ ...query })}`,
+      paymentListResponseSchema,
+    ),
+  detail: (merchantId: string, paymentId: string) =>
+    request(`/api/v1/merchants/${merchantId}/payments/${paymentId}`, paymentDetailsSchema),
+  events: (merchantId: string, paymentId: string) =>
+    request(
+      `/api/v1/merchants/${merchantId}/payments/${paymentId}/events`,
+      z.array(paymentEventSchema),
+    ),
 };

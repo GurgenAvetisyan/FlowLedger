@@ -43,6 +43,15 @@ const navigation = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+export interface WorkspaceContext {
+  session: AuthResponse;
+  membership: Membership | undefined;
+}
+
+export function useWorkspace(): WorkspaceContext {
+  return useOutletContext<WorkspaceContext>();
+}
+
 async function fetchHealth() {
   const response = await fetch("/api/v1/health");
   if (!response.ok) throw new Error("Backend unavailable");
@@ -269,8 +278,6 @@ export function AppShell() {
               <span className="sr-only">Active merchant</span>
               <select
                 aria-label="Active merchant"
-                aria-describedby="merchant-selection-scope"
-                title="Sandbox metrics are not scoped to this selection"
                 className="min-h-11 max-w-28 rounded-lg border border-input bg-background px-2 text-sm sm:max-w-48 sm:px-3"
                 value={membership?.merchant.id ?? ""}
                 onChange={(event) => setSelectedMerchantId(event.target.value)}
@@ -281,10 +288,6 @@ export function AppShell() {
                   </option>
                 ))}
               </select>
-              <span id="merchant-selection-scope" className="sr-only">
-                The selection updates workspace identity. Fictional dashboard metrics are shared
-                across merchants.
-              </span>
             </label>
           ) : null}
           <ThemeSelector />
@@ -325,7 +328,7 @@ export function AppShell() {
           </DropdownMenu>
         </header>
         <main className="mx-auto w-full max-w-[90rem] overflow-x-hidden p-4 sm:p-6 lg:p-8">
-          <Outlet />
+          <Outlet context={{ session, membership } satisfies WorkspaceContext} />
         </main>
       </div>
     </div>
