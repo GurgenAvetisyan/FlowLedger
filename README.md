@@ -2,7 +2,8 @@
 
 FlowLedger is a portfolio-grade fintech SaaS project for exploring merchant financial operations.
 It is a learning and demonstration project, not a production-ready financial platform. Phase 1
-provides application, infrastructure, quality, and observability foundations only.
+provides application, infrastructure, quality, and observability foundations; Phase 2 adds the
+frontend UI foundation without introducing business functionality.
 
 ## Technology stack
 
@@ -110,12 +111,14 @@ Infrastructure is mocked in automated tests.
 
 ## Current status
 
-Phase 1B stabilizes the original foundation with bounded infrastructure lifecycles, strict runtime
-contracts, patched dependencies, reproducible production images, and security-gated CI.
+Phase 2 provides a responsive merchant workspace shell, accessible light/dark theming, reusable
+Radix-based UI primitives, complete route structure, deterministic integer-minor-unit dashboard
+previews, and frontend behavior tests. See [docs/design-system.md](docs/design-system.md). The API
+and infrastructure behavior remain unchanged from Phase 1B.
 
 ## Known limitations
 
 Authentication, authorization, merchant domains, payment processing, cryptocurrency support, AI,
 queues, and production deployment are intentionally absent. There are no business database schemas.
-Operational readiness is dependency-level only, and the current UI is a welcome screen rather than
-a merchant dashboard.
+Operational readiness is dependency-level only. Dashboard values and account details are static,
+deterministic sandbox previews and do not represent real users, merchants, or transactions.
