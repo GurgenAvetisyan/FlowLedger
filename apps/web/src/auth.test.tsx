@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ThemeProvider } from "./providers/theme-provider";
+import { preloadRoutes } from "./test/preload-routes";
 
 const authResponse = {
   user: {
@@ -51,6 +52,8 @@ function renderRoute(route: string) {
     </QueryClientProvider>,
   );
 }
+
+beforeAll(preloadRoutes);
 
 afterEach(() => {
   cleanup();

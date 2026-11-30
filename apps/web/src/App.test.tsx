@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ThemeProvider, useTheme } from "./providers/theme-provider";
+import { preloadRoutes } from "./test/preload-routes";
 
 const session = {
   user: {
@@ -52,6 +53,8 @@ function ThemeTestControl() {
   const { theme, setTheme } = useTheme();
   return <button onClick={() => setTheme("dark")}>Current theme: {theme}</button>;
 }
+
+beforeAll(preloadRoutes);
 
 afterEach(() => {
   cleanup();

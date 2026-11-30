@@ -22,3 +22,12 @@ Propose architecture changes before implementing them and preserve the modular-m
 Monetary values must use exact decimal or integer-minor-unit representations—never binary floating
 point. Every merchant-owned record and query must enforce merchant isolation at the data-access
 boundary, with tests proving cross-merchant access is denied.
+
+## Professional Repository Standards
+
+- Keep repository content focused on product capabilities, architecture, and engineering decisions.
+- Do not include internal implementation phase numbers, task prompts, conversational instructions, or agent implementation reports in source code, documentation, tests, or user-facing text.
+- Use capability-based descriptions for implemented and planned functionality.
+- Maintain accurate documentation without overstating implemented features.
+- Preserve legitimate technical attribution, licensing notices, and required disclosures.
+- Review repository hygiene before every commit.
