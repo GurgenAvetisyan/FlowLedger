@@ -1,0 +1,31 @@
+{
+  "name": "flowledger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FlowLedger Phase 1 application scaffold",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": "10.34.9"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @flowledger/shared build && pnpm --parallel --filter @flowledger/shared --filter './apps/*' dev",
+    "build": "pnpm --filter @flowledger/shared build && pnpm --filter './apps/*' build",
+    "lint": "pnpm -r --if-present lint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm --filter @flowledger/shared build && pnpm -r --if-present typecheck",
+    "test": "pnpm --filter @flowledger/shared build && pnpm -r --if-present test",
+    "audit": "pnpm audit --audit-level high",
+    "audit:prod": "pnpm audit --prod --audit-level high"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "16.5.0",
+    "prettier": "3.4.2",
+    "typescript": "5.7.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

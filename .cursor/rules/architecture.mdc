@@ -1,0 +1,11 @@
+---
+description: Preserve the approved modular-monolith boundaries and current phase
+globs: "apps/**/*.{ts,tsx},packages/**/*.ts"
+alwaysApply: false
+---
+
+- Keep web, API, and shared contracts within their documented ownership boundaries.
+- Implement only the currently approved phase; do not add domain features or schemas in Phase 1.
+- Obtain approval before changing deployment units, dependency direction, or module boundaries.
+- Keep API construction separate from process startup and dependencies injectable.
+- Keep liveness independent of infrastructure readiness; bound external operations and shutdowns.

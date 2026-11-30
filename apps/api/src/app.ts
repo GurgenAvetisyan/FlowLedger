@@ -1,0 +1,103 @@
+import { healthResponseSchema, readinessResponseSchema } from "@flowledger/shared";
+import cors from "cors";
+import express, { type Express } from "express";
+import helmet from "helmet";
+import type { Logger } from "pino";
+import { pinoHttp } from "pino-http";
+import { createLogger } from "./logger.js";
+import { HttpError, errorHandler } from "./middleware/errors.js";
+
+export interface ReadinessDependencies {
+  postgres: () => Promise<void>;
+  redis: () => Promise<void>;
+}
+
+export interface CreateAppOptions {
+  readiness: ReadinessDependencies;
+  version?: string;
+  logger?: Logger;
+  logLevel?: string;
+  corsOrigins?: readonly string[];
+  readinessTimeoutMs?: number;
+  configureRoutes?: (app: Express) => void;
+}
+
+async function checkDependency(
+  check: () => Promise<void>,
+  timeoutMs: number,
+): Promise<"up" | "down"> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      check(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Dependency check timed out")), timeoutMs);
+      }),
+    ]);
+    return "up";
+  } catch {
+    return "down";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function createApp({
+  readiness,
+  version = "0.1.0",
+  logger = createLogger("info"),
+  logLevel,
+  corsOrigins = [],
+  readinessTimeoutMs = 1_000,
+  configureRoutes,
+}: CreateAppOptions) {
+  const app = express();
+  if (logLevel) logger.level = logLevel;
+  const allowedOrigins = new Set(corsOrigins);
+
+  app.disable("x-powered-by");
+  app.use(pinoHttp({ logger }));
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (origin === undefined || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(new HttpError(403, "Origin not allowed"));
+      },
+    }),
+  );
+  app.use(express.json({ limit: "1mb" }));
+
+  app.get("/api/v1/health", (_request, response) => {
+    response.json(healthResponseSchema.parse({ status: "ok", version }));
+  });
+
+  app.get("/api/v1/ready", async (_request, response, next) => {
+    try {
+      const [postgres, redis] = await Promise.all([
+        checkDependency(readiness.postgres, readinessTimeoutMs),
+        checkDependency(readiness.redis, readinessTimeoutMs),
+      ]);
+      const ready = postgres === "up" && redis === "up";
+      const payload = readinessResponseSchema.parse({
+        status: ready ? "ready" : "not_ready",
+        checks: { postgres, redis },
+      });
+      response.status(ready ? 200 : 503).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  configureRoutes?.(app);
+
+  app.use((_request, response) => {
+    response.status(404).json({ error: "Not found" });
+  });
+  app.use(errorHandler);
+
+  return app;
+}

@@ -1,0 +1,12 @@
+.git
+.github
+.cursor
+node_modules
+.pnpm-store
+**/node_modules
+**/dist
+coverage
+.env
+.env.*
+!.env.example
+*.log

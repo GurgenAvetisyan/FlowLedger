@@ -1,0 +1,11 @@
+---
+description: Enforce data, financial, and merchant security invariants
+globs: "apps/api/src/**/*.ts,packages/shared/src/**/*.ts"
+alwaysApply: false
+---
+
+- Validate untrusted data and return sanitized errors; never expose secrets or dependency details.
+- Prefer supported dependency versions; audit changes and document every unresolved advisory.
+- Represent money with explicit-precision decimals or integer minor units, never floating point.
+- Scope every future merchant-owned read and write at the data-access boundary.
+- Treat record IDs as identifiers, not authorization, and test cross-merchant denial.
