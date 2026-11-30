@@ -1,11 +1,12 @@
 ---
-description: Preserve the approved modular-monolith boundaries and current phase
+description: Preserve the approved modular-monolith and product boundaries
 globs: "apps/**/*.{ts,tsx},packages/**/*.ts"
 alwaysApply: false
 ---
 
 - Keep web, API, and shared contracts within their documented ownership boundaries.
-- Implement only the currently approved phase; do not add domain features or schemas in Phase 1.
+- Current server-side domains cover identity, sessions, users, merchants, and memberships.
+  Payments, cryptocurrency operations, and AI analysis require approved domain designs.
 - Obtain approval before changing deployment units, dependency direction, or module boundaries.
 - Keep API construction separate from process startup and dependencies injectable.
 - Keep liveness independent of infrastructure readiness; bound external operations and shutdowns.

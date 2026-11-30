@@ -7,5 +7,7 @@ alwaysApply: false
 - Validate untrusted data and return sanitized errors; never expose secrets or dependency details.
 - Prefer supported dependency versions; audit changes and document every unresolved advisory.
 - Represent money with explicit-precision decimals or integer minor units, never floating point.
-- Scope every future merchant-owned read and write at the data-access boundary.
+- Scope every merchant-owned read and write at the data-access boundary.
 - Treat record IDs as identifiers, not authorization, and test cross-merchant denial.
+- Keep sessions server-side, protect state changes with CSRF and trusted-origin checks, and fail
+  authentication closed when Redis-backed controls are unavailable.

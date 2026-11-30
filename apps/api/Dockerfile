@@ -1,6 +1,10 @@
 FROM node:24.22.3-alpine3.24 AS base
 WORKDIR /workspace
-RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
+ENV COREPACK_HOME=/opt/corepack
+RUN mkdir -p "$COREPACK_HOME" \
+    && corepack enable \
+    && corepack prepare pnpm@10.34.9 --activate \
+    && chown -R node:node "$COREPACK_HOME"
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json eslint.config.js ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
@@ -16,6 +20,11 @@ ENV NODE_ENV=development
 RUN chown -R node:node /workspace
 USER node
 CMD ["pnpm", "--parallel", "--filter", "@flowledger/shared", "--filter", "@flowledger/api", "dev"]
+
+FROM base AS migration
+ENV NODE_ENV=development
+USER node
+CMD ["pnpm", "--filter", "@flowledger/api", "db:migrate"]
 
 FROM base AS build
 RUN pnpm --filter @flowledger/api build

@@ -18,6 +18,11 @@ export interface RedisClientLike {
   quit(): Promise<unknown>;
   disconnect(): void | Promise<unknown>;
   on(event: string, listener: (...arguments_: unknown[]) => void): this;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, options: { PX: number }): Promise<unknown>;
+  del(key: string): Promise<unknown>;
+  pExpire(key: string, milliseconds: number): Promise<unknown>;
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
 export interface RedisOptions {
@@ -71,7 +76,7 @@ export function createRedis(redisUrl: string, options: RedisOptions) {
         connectTimeout: options.connectTimeoutMs,
         reconnectStrategy,
       },
-    }) as unknown as RedisClientLike);
+    }) as RedisClientLike);
 
   client.on("error", (error: unknown) => {
     logSanitizedError(options.logger, "Redis client error", error, { state });

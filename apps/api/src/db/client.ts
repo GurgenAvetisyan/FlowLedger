@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import * as schema from "./schema.js";
 
 export interface DatabaseTimeouts {
   connectionTimeoutMs: number;
@@ -14,7 +15,7 @@ export function createDatabase(databaseUrl: string, timeouts: DatabaseTimeouts) 
     query_timeout: timeouts.queryTimeoutMs,
     statement_timeout: timeouts.statementTimeoutMs,
   });
-  const db = drizzle(pool);
+  const db = drizzle(pool, { schema });
 
   return {
     db,

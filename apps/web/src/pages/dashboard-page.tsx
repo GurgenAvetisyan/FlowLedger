@@ -18,9 +18,9 @@ export function DashboardPage() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        description="A deterministic preview of your sandbox business activity."
+        description="A preview of fictional sandbox business activity."
         action={
-          <Button variant="outline" disabled title="Reports are not implemented">
+          <Button variant="outline" disabled title="Reports are not available yet">
             <Download className="mr-2 size-4" aria-hidden="true" />
             Export report
           </Button>

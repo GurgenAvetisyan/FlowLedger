@@ -5,6 +5,7 @@ alwaysApply: false
 ---
 
 - Assert observable success and failure behavior rather than implementation details.
-- Inject infrastructure checks; tests must not require live services or leave open handles.
+- Inject infrastructure checks in unit tests; isolate real integration tests to dedicated PostgreSQL
+  databases ending in `_test` and non-default Redis database indexes.
 - Mock browser network boundaries and provide a fresh QueryClient per test.
 - Cover validation rejection and sanitized degraded responses where applicable.

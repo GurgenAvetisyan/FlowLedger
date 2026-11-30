@@ -1,4 +1,8 @@
-import { healthResponseSchema, readinessResponseSchema } from "@flowledger/shared";
+import {
+  errorResponseSchema,
+  healthResponseSchema,
+  readinessResponseSchema,
+} from "@flowledger/shared";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -18,6 +22,7 @@ export interface CreateAppOptions {
   logger?: Logger;
   logLevel?: string;
   corsOrigins?: readonly string[];
+  trustProxy?: boolean | number;
   readinessTimeoutMs?: number;
   configureRoutes?: (app: Express) => void;
 }
@@ -48,10 +53,12 @@ export function createApp({
   logger = createLogger("info"),
   logLevel,
   corsOrigins = [],
+  trustProxy = false,
   readinessTimeoutMs = 1_000,
   configureRoutes,
 }: CreateAppOptions) {
   const app = express();
+  app.set("trust proxy", trustProxy);
   if (logLevel) logger.level = logLevel;
   const allowedOrigins = new Set(corsOrigins);
 
@@ -60,6 +67,7 @@ export function createApp({
   app.use(helmet());
   app.use(
     cors({
+      credentials: true,
       origin: (origin, callback) => {
         if (origin === undefined || allowedOrigins.has(origin)) {
           callback(null, true);
@@ -95,7 +103,7 @@ export function createApp({
   configureRoutes?.(app);
 
   app.use((_request, response) => {
-    response.status(404).json({ error: "Not found" });
+    response.status(404).json(errorResponseSchema.parse({ error: "Not found" }));
   });
   app.use(errorHandler);
 

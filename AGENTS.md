@@ -1,10 +1,11 @@
 # FlowLedger Agent Guide
 
-## Scope
+## Product and architecture scope
 
-Work only within the currently approved phase. Phase 1 is foundation-only: do not introduce
-business domains, authentication, payment processing, or AI features. Propose architecture changes
-before implementing them and keep the modular-monolith boundary.
+The implemented server-side domains are identity, server-side sessions, CSRF protection, login
+rate limiting, users, merchants, and merchant memberships. Payment processing, cryptocurrency
+operations, and AI analysis require separately approved domain designs before implementation.
+Propose architecture changes before implementing them and preserve the modular-monolith boundary.
 
 ## Engineering expectations
 
@@ -18,6 +19,6 @@ before implementing them and keep the modular-monolith boundary.
 
 ## Financial and tenancy invariants
 
-Future monetary values must use exact decimal or integer-minor-unit representations—never binary
-floating point. Every future merchant-owned record and query must enforce merchant isolation at the
-data-access boundary, with tests proving cross-merchant access is denied.
+Monetary values must use exact decimal or integer-minor-unit representations—never binary floating
+point. Every merchant-owned record and query must enforce merchant isolation at the data-access
+boundary, with tests proving cross-merchant access is denied.

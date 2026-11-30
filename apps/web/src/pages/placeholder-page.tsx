@@ -5,27 +5,27 @@ import { Card, CardContent } from "@/components/ui/display";
 const pageCopy = {
   transactions: {
     title: "Transactions",
-    description: "Review and reconcile merchant activity.",
+    description: "Transaction management is not available yet.",
   },
   "payment-links": {
     title: "Payment links",
-    description: "Create shareable checkout experiences.",
+    description: "Shareable checkout experiences are not available yet.",
   },
   customers: {
     title: "Customers",
-    description: "Understand your customer relationships.",
+    description: "Customer management is not available yet.",
   },
   crypto: {
     title: "Crypto",
-    description: "Digital asset capabilities are outside the current phase.",
+    description: "Digital asset capabilities are not available yet.",
   },
   "ai-insights": {
     title: "AI insights",
-    description: "Intelligent analysis is outside the current phase.",
+    description: "Automated financial analysis is not available yet.",
   },
   settings: {
     title: "Settings",
-    description: "Configure your demonstration workspace.",
+    description: "Workspace configuration is not available yet.",
   },
 } as const;
 
@@ -41,10 +41,9 @@ export function PlaceholderPage({ page }: { page: PlaceholderPageName }) {
           <span className="grid size-12 place-items-center rounded-xl bg-primary/10 text-primary">
             <Construction className="size-6" aria-hidden="true" />
           </span>
-          <h2 className="mt-4 text-lg font-semibold">Foundation ready</h2>
+          <h2 className="mt-4 text-lg font-semibold">Not available in this sandbox</h2>
           <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-            This page establishes navigation and presentation structure. No{" "}
-            {copy.title.toLowerCase()} functionality is implemented yet.
+            {copy.title} functionality is planned but is not part of the current sandbox.
           </p>
         </CardContent>
       </Card>

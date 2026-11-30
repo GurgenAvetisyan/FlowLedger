@@ -1,7 +1,16 @@
+import { csrfSync } from "csrf-sync";
+import session from "express-session";
 import { createApp } from "./app.js";
 import type { AppConfig } from "./config.js";
 import { createDatabase } from "./db/client.js";
 import { createLogger } from "./logger.js";
+import { configureAuthRoutes } from "./modules/auth/routes.js";
+import { sessionCookieName, sessionCookieOptions } from "./modules/auth/cookies.js";
+import { LoginRateLimiter } from "./modules/auth/rate-limit.js";
+import { BoundedRedisSessionStore } from "./modules/auth/session-store.js";
+import { configureMerchantRoutes } from "./modules/merchants/routes.js";
+import { DrizzleMerchantRepository } from "./modules/merchants/repository.js";
+import { DrizzleAuthRepository } from "./modules/users/repository.js";
 import { createRedis } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
 
@@ -20,11 +29,50 @@ export function createProductionRuntime(config: AppConfig) {
     reconnectMaxDelayMs: config.REDIS_RECONNECT_MAX_DELAY_MS,
     logger,
   });
+  const authRepository = new DrizzleAuthRepository(database.db);
+  const merchantRepository = new DrizzleMerchantRepository(database.db);
+  const sessionStore = new BoundedRedisSessionStore(
+    redis.client,
+    "flowledger:session:",
+    config.SESSION_TTL_MS,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+  );
+  const csrf = csrfSync();
+  const rateLimiter = new LoginRateLimiter(
+    redis.client,
+    config.SESSION_SECRET,
+    config.LOGIN_RATE_LIMIT_WINDOW_MS,
+    config.LOGIN_RATE_LIMIT_MAX,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+  );
+  const allowedOrigins = new Set(config.CORS_ORIGINS);
   const app = createApp({
     readiness: { postgres: database.check, redis: redis.check },
     logger,
     corsOrigins: config.CORS_ORIGINS,
+    trustProxy: config.TRUST_PROXY,
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
+    configureRoutes: (router) => {
+      router.use(
+        session({
+          name: sessionCookieName,
+          secret: config.SESSION_SECRET,
+          store: sessionStore,
+          resave: false,
+          saveUninitialized: false,
+          rolling: true,
+          cookie: sessionCookieOptions(config.NODE_ENV === "production", config.SESSION_TTL_MS),
+        }),
+      );
+      configureAuthRoutes(router, {
+        repository: authRepository,
+        rateLimiter,
+        csrf,
+        allowedOrigins,
+        secureCookies: config.NODE_ENV === "production",
+      });
+      configureMerchantRoutes(router, merchantRepository);
+    },
   });
 
   return {

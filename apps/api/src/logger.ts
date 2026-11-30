@@ -3,6 +3,10 @@ import { pino, type Logger } from "pino";
 const redactedPaths = [
   "password",
   "*.password",
+  "passwordHash",
+  "*.passwordHash",
+  "csrfToken",
+  "*.csrfToken",
   "authorization",
   "*.authorization",
   "cookie",

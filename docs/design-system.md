@@ -1,6 +1,6 @@
 # FlowLedger design system
 
-The Phase 2 frontend foundation uses semantic HSL tokens in `apps/web/src/index.css`. Tailwind maps
+The frontend design system uses semantic HSL tokens in `apps/web/src/index.css`. Tailwind maps
 those tokens to purpose-based utilities, so components should use names such as `background`,
 `foreground`, `muted`, `accent`, `destructive`, `success`, and `warning` rather than fixed colors.
 Light and dark values must preserve the same semantic meaning.

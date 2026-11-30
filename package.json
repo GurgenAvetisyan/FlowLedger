@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "FlowLedger Phase 1 application scaffold",
+  "description": "FlowLedger demonstration fintech SaaS modular monolith",
   "packageManager": "pnpm@10.34.9",
   "engines": {
     "node": ">=24.0.0",
@@ -17,6 +17,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm --filter @flowledger/shared build && pnpm -r --if-present typecheck",
     "test": "pnpm --filter @flowledger/shared build && pnpm -r --if-present test",
+    "test:integration": "pnpm --filter @flowledger/shared build && pnpm --filter @flowledger/api test:integration",
     "audit": "pnpm audit --audit-level high",
     "audit:prod": "pnpm audit --prod --audit-level high"
   },

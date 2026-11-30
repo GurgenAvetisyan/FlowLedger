@@ -22,9 +22,9 @@ export function RevenueChart() {
         role="img"
         aria-labelledby="revenue-chart-title revenue-chart-description"
       >
-        <title id="revenue-chart-title">Revenue over the last seven days</title>
+        <title id="revenue-chart-title">Sample sandbox revenue over the last seven days</title>
         <desc id="revenue-chart-description">
-          Daily revenue rises from 1,840 dollars on Monday to 3,780 dollars on Sunday.
+          Sample daily amounts rise from 1,840 dollars on Monday to 3,780 dollars on Sunday.
         </desc>
         {[0, 1, 2, 3].map((line) => {
           const y = padding + (line * (height - padding * 2)) / 3;

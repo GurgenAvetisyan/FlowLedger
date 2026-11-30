@@ -1,18 +1,20 @@
-# FlowLedger Phase 1 Architecture
+# FlowLedger architecture
 
-## Purpose and phase boundary
+## Purpose and product boundary
 
-Phase 1 establishes a deployable modular-monolith foundation. It intentionally contains no domain
-tables or logic for merchants, users, authentication, payments, ledgers, reporting, or AI. New
-modules and architecture changes require explicit approval and documentation before implementation.
+FlowLedger is a modular-monolith demonstration of a secure merchant workspace. Its implemented
+server-side domains are identity, authentication, users, merchants, and merchant memberships.
+Payments, cryptocurrency, AI, ledgers, and financial reporting are planned product areas rather
+than current capabilities. FlowLedger is not a production-ready financial platform. New modules
+and architecture changes require explicit approval and documentation before implementation.
 
 ## Workspace boundaries
 
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
-- `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and future
-  application modules. App initialization is separate from the process entrypoint so dependencies
-  can be injected in tests.
+- `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
+  modules. Its `auth`, `users`, and `merchants` modules own the implemented server-side domains. App
+  initialization is separate from the process entrypoint so dependencies can be injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
@@ -29,37 +31,41 @@ and ping operations, readiness checks, and shutdown all use bounded deadlines. R
 with capped exponential backoff and exposes explicit connection state. Shutdown is idempotent,
 stops accepting requests, and then closes infrastructure clients.
 
-Compose exposes only web and API ports. PostgreSQL and Redis are available solely on the internal
-network and persist data in named volumes. Values in `.env.example` are development defaults, not
-production secrets. Compose waits only for dependency containers to start—not become healthy—and
-uses the liveness endpoint for API container health. Application containers run as non-root, drop
-Linux capabilities, and enable `no-new-privileges`. Writable filesystems remain necessary for
-development watch output; production images contain reproducibly installed runtime artifacts.
+Compose publishes web and API on `127.0.0.1` by default. PostgreSQL and Redis are available solely
+on the internal network and persist data in named volumes. Values in `.env.example` and the Compose
+session-secret fallback are development defaults, not production secrets. `TRUST_PROXY=false` is
+the default; deployments must set the exact trusted proxy topology and use HTTPS. Application
+containers run as non-root, drop Linux capabilities, and enable `no-new-privileges`. The migration
+image target is invoked explicitly with `docker compose --profile tools run --rm migrate`;
+application startup never applies schema changes.
 
 ## Data and security invariants
 
-All untrusted input is validated at a boundary, and downstream handlers consume the parsed value
-rather than the original request object. CORS origins and infrastructure URL protocols are
-environment-validated. Sensitive values and raw infrastructure failures must not enter logs or
-client responses; Pino redaction protects common credential-bearing fields.
+All untrusted input is validated at a boundary, and downstream handlers consume the parsed value.
+CORS origins and infrastructure URL protocols are environment-validated. Sensitive values and raw
+infrastructure failures must not enter logs or client responses; Pino redaction protects common
+credential-bearing fields. Passwords use Argon2id, and authentication state is held in bounded
+Redis-backed sessions rather than browser storage.
 
 When financial schemas are approved, monetary values must use PostgreSQL `numeric` with an explicit
 precision and scale or integer minor units, paired with a decimal-safe application representation.
 JavaScript floating-point arithmetic is forbidden for money.
 
-When merchant-owned data is approved, every record must carry an immutable merchant boundary and
-every data-access operation must scope by merchant. IDs alone are not authorization. Cross-merchant
-access must be denied by construction and covered by negative tests; defense-in-depth database
-policies may supplement, but never replace, application authorization.
+Every merchant-owned record must carry an immutable merchant boundary and every data-access
+operation must scope by merchant. Current merchant reads join through `merchant_members` and scope
+by the authenticated user. IDs alone are not authorization. Cross-merchant access is denied as
+not-found to avoid existence disclosure. Database policies may supplement, but never replace,
+application authorization. See [database.md](database.md), [authentication.md](authentication.md),
+and [security.md](security.md).
 
 ## Testing strategy
 
-Unit and HTTP integration tests use injected dependencies and must leave no sockets or clients open.
-Operational endpoint tests cover healthy and degraded paths, configuration tests cover rejection,
-and web tests assert user-visible behavior with network calls mocked. CI gates formatting, linting,
-type checking, tests, application builds, dependency audits, production image builds, and image
-scans. Critical or high dependency/image findings fail CI. Moderate or low findings remain visible
-and require a documented exposure and remediation assessment.
+Unit and HTTP tests use injected dependencies and must leave no sockets or clients open. A separate
+real-infrastructure suite is safety-gated to PostgreSQL database names ending in `_test` and
+non-default Redis database indexes. CI runs that suite in an isolated job with PostgreSQL 17 and
+Redis 8. CI also gates formatting, linting, type checking, unit tests, application builds,
+dependency audits, production image builds, and image scans. Critical or high dependency/image
+findings fail CI; lower findings remain visible and require documented assessment.
 
 The current accepted residual dependency risk is
 [`GHSA-67mh-4wv8-2f99`](https://github.com/advisories/GHSA-67mh-4wv8-2f99), a moderate advisory in

@@ -1,9 +1,23 @@
 # FlowLedger
 
-FlowLedger is a portfolio-grade fintech SaaS project for exploring merchant financial operations.
-It is a learning and demonstration project, not a production-ready financial platform. Phase 1
-provides application, infrastructure, quality, and observability foundations; Phase 2 adds the
-frontend UI foundation without introducing business functionality.
+FlowLedger is a portfolio fintech SaaS application for exploring secure merchant workspace
+architecture. It provides account registration, Redis-backed sessions, merchant memberships, and
+a responsive sandbox dashboard backed by a TypeScript modular monolith.
+
+The project is a learning and demonstration system, not a production-ready financial platform.
+Dashboard financial data is fictional, and payment processing, cryptocurrency operations, and AI
+analysis are not implemented.
+
+## Current functionality
+
+- Email and password registration and login with Argon2id password hashing
+- Server-side Redis sessions with rotation, expiry, revocation, and secure cookie settings
+- CSRF protection, trusted-origin validation, credentialed CORS, and distributed login throttling
+- PostgreSQL users, merchants, and role-bearing merchant memberships
+- Membership-scoped merchant reads that prevent cross-tenant access
+- Responsive authenticated workspace with light, dark, and system themes
+- Clearly labelled static sandbox metrics and transaction examples
+- Independent liveness and dependency-readiness endpoints
 
 ## Technology stack
 
@@ -27,7 +41,7 @@ See [docs/architecture.md](docs/architecture.md) for decisions and trade-offs.
 
 ## Prerequisites
 
-- Node.js 24 (verified with 24.5.0)
+- Node.js 24 (CI uses 24.22.3)
 - pnpm 10.34.9, managed through Corepack
 - Docker with Docker Compose
 
@@ -54,10 +68,17 @@ docker compose up --build
 ```
 
 Open `http://localhost:4173`. PostgreSQL and Redis remain on Docker's internal network and use named
-volumes. Only web (`WEB_PORT`, default `4173`) and API (`API_PORT`, default `3001`) are published.
-Development credentials are parameterized defaults and must never be reused in production.
-Application containers run without root privileges, drop Linux capabilities, and enable
-`no-new-privileges`. PostgreSQL and Redis availability does not block API startup.
+volumes. Web and API bind to `127.0.0.1` by default; `WEB_HOST`, `API_HOST`, `WEB_PORT`, and
+`API_PORT` can override the published addresses and ports. The Compose `SESSION_SECRET` fallback is
+a visible development-only value, and `TRUST_PROXY` safely defaults to `false`. Set a random secret
+and an exact proxy hop count for any shared or deployed environment. Application containers run
+without root privileges, drop Linux capabilities, and enable `no-new-privileges`.
+
+Apply committed migrations as an explicit one-off operation; application startup never migrates:
+
+```sh
+docker compose --profile tools run --rm migrate
+```
 
 Production image targets can be built independently:
 
@@ -73,7 +94,8 @@ docker build --target production -f apps/web/Dockerfile -t flowledger-web:local 
 - `pnpm lint` — lint all workspace packages
 - `pnpm format` / `pnpm format:check` — write or verify formatting
 - `pnpm typecheck` — run strict TypeScript checks
-- `pnpm test` — run all automated tests
+- `pnpm test` — run unit, component, and HTTP tests
+- `pnpm test:integration` — run isolated tests against real PostgreSQL and Redis
 - `pnpm audit` — fail for unresolved high or critical advisories across all dependencies
 - `pnpm audit:prod` — apply the same policy to production dependencies
 - `pnpm --filter @flowledger/api db:generate` — generate Drizzle migrations
@@ -84,7 +106,9 @@ docker build --target production -f apps/web/Dockerfile -t flowledger-web:local 
 Copy `.env.example` to `.env`. Key values include application ports, `CORS_ORIGINS`, infrastructure
 URLs, bounded connection/operation/shutdown durations, and Redis reconnect limits. The API requires
 PostgreSQL and Redis-specific URL protocols and validates all values at startup. Never commit `.env`
-or real credentials.
+or real credentials. `SESSION_SECRET` must contain at least 32 characters. Keep `TRUST_PROXY=false`
+without a trusted reverse proxy; behind one, configure the exact hop count and terminate HTTPS
+before enabling production Secure cookies.
 
 ## Lifecycle and security controls
 
@@ -92,6 +116,9 @@ or real credentials.
 - `/api/v1/ready` returns 503 when PostgreSQL or Redis is unavailable or exceeds its deadline.
 - Redis connection and reconnection attempts are bounded; errors are logged without raw details.
 - CORS uses an explicit origin allowlist, and Pino redacts credential-bearing fields.
+- Authentication uses Argon2id password hashes, rotating server-side sessions, synchronizer-token
+  CSRF checks, trusted origins, JSON-only state changes, and fail-closed Redis rate limits.
+- Merchant reads are membership-scoped at the repository boundary; IDs are never authorization.
 - Graceful shutdown is idempotent and bounded.
 - CI uses frozen dependencies, fails on critical/high advisories, builds production images, and
   scans both images for critical/high vulnerabilities.
@@ -105,20 +132,34 @@ surface moderate advisories while failing on high and critical findings.
 
 ## Testing
 
-Run `pnpm test`. Tests cover shared contract validation, API environment validation, liveness,
-healthy and degraded readiness behavior, sanitized errors, and the frontend connection state.
-Infrastructure is mocked in automated tests.
+`pnpm test` runs the isolated unit and HTTP suites. For real infrastructure, provide a dedicated
+PostgreSQL database whose name ends in `_test` and a non-default Redis database index:
 
-## Current status
+```sh
+TEST_DATABASE_URL=postgresql://flowledger:flowledger_dev@127.0.0.1:5432/flowledger_test \
+TEST_REDIS_URL=redis://127.0.0.1:6379/1 \
+SESSION_SECRET=test-only-session-secret-at-least-32-characters \
+pnpm test:integration
+```
 
-Phase 2 provides a responsive merchant workspace shell, accessible light/dark theming, reusable
-Radix-based UI primitives, complete route structure, deterministic integer-minor-unit dashboard
-previews, and frontend behavior tests. See [docs/design-system.md](docs/design-system.md). The API
-and infrastructure behavior remain unchanged from Phase 1B.
+The integration suite resets the test database's `public` schema; never point it at development or
+production data. See [docs/database.md](docs/database.md), [docs/authentication.md](docs/authentication.md),
+and [docs/security.md](docs/security.md).
+
+## Product boundaries and roadmap
+
+Authentication and merchant membership data use the real API and database. Dashboard metrics,
+charts, transaction examples, and the remaining product routes are static sandbox UI and do not
+read business records. See [docs/design-system.md](docs/design-system.md).
+
+Planned product areas include payment processing, payment links, customer management,
+cryptocurrency payments, and financial insights. They require separate domain models, threat
+analysis, authorization rules, and integration design before implementation.
 
 ## Known limitations
 
-Authentication, authorization, merchant domains, payment processing, cryptocurrency support, AI,
-queues, and production deployment are intentionally absent. There are no business database schemas.
-Operational readiness is dependency-level only. Dashboard values and account details are static,
-deterministic sandbox previews and do not represent real users, merchants, or transactions.
+Email verification, password recovery, MFA, account recovery, audit events, secret/key rotation,
+production secret management, operational monitoring, backup automation, and production deployment
+are not implemented. Dashboard values and transaction details are static sandbox previews; only
+identity and merchant membership data are backed by the API. FlowLedger must not be used as a
+production financial platform.
