@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleDollarSign, Clock3, RefreshCw } from "lucide-react";
+import { useRef } from "react";
 import { useParams } from "react-router-dom";
 import { CurrencyDisplay, PaymentStatusBadge } from "@/components/shared";
 import { Button } from "@/components/ui/button";
@@ -7,8 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle, Skeleton } from "@/components
 import { paymentLinkQueryKeys, paymentLinksApi } from "@/lib/api-client";
 
 const descriptions = {
-  pending: "This sandbox payment is awaiting future payment-provider integration.",
-  processing: "A provider has reported that this sandbox payment is processing.",
+  pending: "This payment is awaiting authoritative provider confirmation.",
+  processing: "The payment provider reports that this payment is processing.",
   succeeded: "The payment provider has confirmed this payment.",
   failed: "The payment provider reported that this payment failed.",
   expired: "This checkout expired before a payment was confirmed.",
@@ -16,11 +17,20 @@ const descriptions = {
 
 export default function CheckoutStatusPage() {
   const { token = "" } = useParams();
+  const pollingStartedAt = useRef(Date.now());
   const status = useQuery({
     queryKey: paymentLinkQueryKeys.checkout(token),
-    queryFn: () => paymentLinksApi.status(token),
+    queryFn: ({ signal }) => paymentLinksApi.status(token, signal),
     enabled: Boolean(token),
     retry: false,
+    refetchInterval: (query) => {
+      const value = query.state.data;
+      if (!value || !["pending", "processing"].includes(value.status)) return false;
+      if (value.providerStatus === "failed" || value.providerStatus === "reconciliation_required") {
+        return false;
+      }
+      return Date.now() - pollingStartedAt.current < 2 * 60 * 1_000 ? 5_000 : false;
+    },
   });
   return (
     <main className="min-h-screen bg-background px-4 py-10 text-foreground sm:py-16">
@@ -58,7 +68,11 @@ export default function CheckoutStatusPage() {
               <div>
                 <PaymentStatusBadge status={status.data.status} />
                 <p className="mt-3 text-sm text-muted-foreground">
-                  {descriptions[status.data.status]}
+                  {status.data.providerStatus === "reconciliation_required"
+                    ? "Provider confirmation requires operator reconciliation. No duplicate payment session will be created automatically."
+                    : status.data.providerStatus === "indeterminate"
+                      ? "The provider setup outcome is uncertain. Status remains pending while it is reconciled."
+                      : descriptions[status.data.status]}
                 </p>
               </div>
               <CurrencyDisplay

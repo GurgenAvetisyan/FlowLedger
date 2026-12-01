@@ -181,6 +181,9 @@ describe("payment-link routes", () => {
       checkoutToken,
       status: "pending",
       expiresAt: "2026-03-01T12:30:00.000Z",
+      mode: "local_simulator",
+      providerStatus: "not_applicable",
+      redirectUrl: null,
     });
     expect(paymentLinks.initiateCheckout).toHaveBeenCalledWith(
       publicToken,

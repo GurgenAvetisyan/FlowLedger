@@ -47,6 +47,7 @@ export function toPublicPaymentLink(
   link: LinkRow,
   merchant: Pick<MerchantRow, "name">,
   now: Date,
+  checkoutMode: "sandbox" | "stripe_test" | "local_simulator" = "local_simulator",
 ): PublicPaymentLink {
   return publicPaymentLinkSchema.parse({
     merchantName: merchant.name,
@@ -55,15 +56,32 @@ export function toPublicPaymentLink(
     amountMinor: link.amountMinor.toString(),
     currency: link.currency,
     status: effectiveLinkStatus(link, now),
+    checkoutMode,
     expiresAt: link.expiresAt?.toISOString() ?? null,
   });
 }
 
-export function toCheckoutInitiation(checkout: CheckoutRow): CheckoutInitiationResponse {
+export function toCheckoutInitiation(
+  checkout: CheckoutRow,
+  provider: {
+    mode: "sandbox" | "stripe_test" | "local_simulator";
+    status:
+      | "not_applicable"
+      | "creating"
+      | "created"
+      | "failed"
+      | "indeterminate"
+      | "reconciliation_required";
+    redirectUrl: string | null;
+  } = { mode: "sandbox", status: "not_applicable", redirectUrl: null },
+): CheckoutInitiationResponse {
   return checkoutInitiationResponseSchema.parse({
     checkoutToken: checkout.publicToken,
     status: "pending",
     expiresAt: checkout.expiresAt.toISOString(),
+    mode: provider.mode,
+    providerStatus: provider.status,
+    redirectUrl: provider.redirectUrl,
   });
 }
 
@@ -73,6 +91,13 @@ export function toCheckoutPublicStatus(
   link: Pick<LinkRow, "title">,
   merchant: Pick<MerchantRow, "name">,
   now: Date,
+  providerStatus:
+    | "not_applicable"
+    | "creating"
+    | "created"
+    | "failed"
+    | "indeterminate"
+    | "reconciliation_required" = "not_applicable",
 ): CheckoutPublicStatus {
   const status =
     payment.status === "pending" && checkout.expiresAt <= now ? "expired" : payment.status;
@@ -83,5 +108,6 @@ export function toCheckoutPublicStatus(
     paymentTitle: link.title,
     merchantName: merchant.name,
     expiresAt: checkout.expiresAt.toISOString(),
+    providerStatus,
   });
 }

@@ -1,8 +1,9 @@
 # Payment links and public checkout
 
-FlowLedger supports reusable, fixed-amount USD links for fictional sandbox checkout. The feature
-creates pending payment records as a foundation for a future provider integration; it does not
-collect payment credentials, move money, or infer success from browser activity.
+FlowLedger supports reusable, fixed-amount USD links for public checkout. By default, checkout
+redirects to the local payment simulator. With `PAYMENT_PROVIDER=stripe`, checkout redirects to
+Stripe-hosted payment collection. FlowLedger does not collect payment credentials
+locally or infer success from browser activity.
 
 ## Lifecycle and permissions
 
@@ -22,17 +23,18 @@ contracts use decimal integer strings, and the creation form converts a decimal 
 
 ## Checkout sessions
 
-Checkout initiation creates three records in one PostgreSQL transaction:
+Checkout initiation creates the internal payment and checkout session in one PostgreSQL
+transaction:
 
-1. A pending payment with provider `sandbox_checkout` and method `unselected`.
+1. A pending payment (`local_simulator` / `card`, or `stripe_test` / `card`).
 2. Its initial `created` payment event.
 3. A checkout session with a distinct opaque public token.
+4. A `payment_provider_sessions` row in `creating` before the active provider creates a session.
 
 The session freezes merchant, link, payment, amount, and currency. Composite foreign keys require
-the snapshots to agree, and one payment can belong to only one checkout session. Sessions expire
-after 30 minutes or at the payment-link expiration, whichever occurs first. Link deactivation does
-not invalidate a session that was already committed; its status remains available through the
-checkout token.
+the snapshots to agree, and one payment can belong to only one checkout session. Provider checkout
+sessions use an aligned ~32-minute expiry. Link deactivation blocks new initiation but does not
+discard provider confirmation for an already committed session.
 
 Pending checkouts appear in merchant transaction management. Existing analytics semantics remain
 unchanged: pending records count in created-at transaction cohorts but do not contribute to
@@ -98,12 +100,14 @@ allowlisted origin, JSON content type, and synchronizer CSRF token.
 The merchant page provides search, status filtering, pagination, copy/open actions, role-aware
 creation, and deactivation confirmation. Narrow screens use cards without horizontal overflow.
 Public `/pay/:token` and `/checkout/:token/status` routes bypass dashboard authentication and use a
-dedicated responsive layout. They accurately explain the sandbox boundary and never render a card
-form or imply that a real transfer completed.
+dedicated responsive layout. They accurately explain local simulator or Stripe test-mode boundaries and
+never render a local card form.
 
 The browser generates one idempotency key for a logical checkout attempt and preserves it across
-network retries. A successful initiation navigates to the independent status URL. Status refresh is
-manual and bounded rather than aggressively polled.
+network retries. Local simulator initiation redirects only to a same-origin
+`/simulator/checkout/cs_sim_…` URL. Stripe-enabled initiation redirects only to a validated
+`checkout.stripe.com` URL. Status polling is bounded and stops on terminal outcomes; redirects
+never invent success or failure.
 
 ![Merchant payment-link management](screenshots/payment-links-desktop.png)
 
@@ -114,6 +118,7 @@ manual and bounded rather than aggressively polled.
 ## Limitations
 
 Only fixed USD amounts are supported. Variable pricing, quantities, discounts, subscriptions,
-recurring billing, refunds, settlements, provider webhooks, and payment credential collection are
-not implemented. No normal checkout action can produce a succeeded payment; only a future
-authenticated provider integration may authoritatively advance status.
+recurring billing, refunds, settlements, and local payment-credential collection are not
+implemented. No browser redirect can invent success; only signed simulator or Stripe webhook
+verification (or explicit reconciliation) may authoritatively advance status. See
+[payment-simulator.md](payment-simulator.md) and [stripe.md](stripe.md).

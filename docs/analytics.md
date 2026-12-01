@@ -44,4 +44,6 @@ complexity, and direct PostgreSQL reads preserve straightforward authorization a
 
 Analytics currently support USD only, use current payment status rather than historical
 as-of-status reconstruction, and do not account for refunds, disputes, settlement timing, tax, or
-foreign exchange. Sandbox records are fictional and are not provider-confirmed financial activity.
+foreign exchange. Sandbox seed records are fictional. Stripe test-mode successes count only after
+authoritative provider confirmation, and net revenue stays incomplete while fee data remains
+pending.

@@ -107,9 +107,22 @@ export class DrizzlePaymentRepository implements PaymentRepository {
             ), 0)::text`,
             totalFeesMinor: sql<string>`coalesce(sum(${payments.feeMinor}) filter (
               where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} <> 'pending'
                 and ${payments.succeededAt} >= ${request.interval.start}
                 and ${payments.succeededAt} < ${request.interval.end}
             ), 0)::text`,
+            netEligibleGrossMinor: sql<string>`coalesce(sum(${payments.amountMinor}) filter (
+              where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} <> 'pending'
+                and ${payments.succeededAt} >= ${request.interval.start}
+                and ${payments.succeededAt} < ${request.interval.end}
+            ), 0)::text`,
+            pendingFeePayments: sql<number>`count(*) filter (
+              where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} = 'pending'
+                and ${payments.succeededAt} >= ${request.interval.start}
+                and ${payments.succeededAt} < ${request.interval.end}
+            )::int`,
             totalPayments: sql<number>`count(*) filter (
               where ${payments.createdAt} >= ${request.interval.start}
                 and ${payments.createdAt} < ${request.interval.end}
@@ -136,9 +149,22 @@ export class DrizzlePaymentRepository implements PaymentRepository {
             ), 0)::text`,
             previousFeesMinor: sql<string>`coalesce(sum(${payments.feeMinor}) filter (
               where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} <> 'pending'
                 and ${payments.succeededAt} >= ${previousStart}
                 and ${payments.succeededAt} < ${request.interval.start}
             ), 0)::text`,
+            previousNetEligibleGrossMinor: sql<string>`coalesce(sum(${payments.amountMinor}) filter (
+              where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} <> 'pending'
+                and ${payments.succeededAt} >= ${previousStart}
+                and ${payments.succeededAt} < ${request.interval.start}
+            ), 0)::text`,
+            previousPendingFeePayments: sql<number>`count(*) filter (
+              where ${payments.status} = 'succeeded'
+                and ${payments.feeStatus} = 'pending'
+                and ${payments.succeededAt} >= ${previousStart}
+                and ${payments.succeededAt} < ${request.interval.start}
+            )::int`,
             previousTotalPayments: sql<number>`count(*) filter (
               where ${payments.createdAt} >= ${previousStart}
                 and ${payments.createdAt} < ${request.interval.start}
@@ -228,8 +254,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           .limit(5);
 
         const currentGross = BigInt(summary?.grossRevenueMinor ?? "0");
+        const netEligibleGross = BigInt(summary?.netEligibleGrossMinor ?? "0");
         const currentFees = BigInt(summary?.totalFeesMinor ?? "0");
         const previousGross = BigInt(summary?.previousGrossRevenueMinor ?? "0");
+        const previousNetEligibleGross = BigInt(summary?.previousNetEligibleGrossMinor ?? "0");
         const previousFees = BigInt(summary?.previousFeesMinor ?? "0");
         const successful = summary?.successfulPayments ?? 0;
         const failed = summary?.failedPayments ?? 0;
@@ -244,8 +272,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
               end: request.interval.end.toISOString(),
             },
             grossRevenueMinor: currentGross.toString(),
-            netRevenueMinor: (currentGross - currentFees).toString(),
+            netRevenueMinor: (netEligibleGross - currentFees).toString(),
             totalFeesMinor: currentFees.toString(),
+            netRevenueComplete: (summary?.pendingFeePayments ?? 0) === 0,
+            pendingFeePayments: summary?.pendingFeePayments ?? 0,
             totalPayments: summary?.totalPayments ?? 0,
             successfulPayments: successful,
             failedPayments: failed,
@@ -253,7 +283,9 @@ export class DrizzlePaymentRepository implements PaymentRepository {
             successRate: denominator === 0 ? null : (successful / denominator) * 100,
             previousPeriod: {
               grossRevenueMinor: previousGross.toString(),
-              netRevenueMinor: (previousGross - previousFees).toString(),
+              netRevenueMinor: (previousNetEligibleGross - previousFees).toString(),
+              netRevenueComplete: (summary?.previousPendingFeePayments ?? 0) === 0,
+              pendingFeePayments: summary?.previousPendingFeePayments ?? 0,
               totalPayments: summary?.previousTotalPayments ?? 0,
               grossRevenueChangePercent: bigintPercentageChange(currentGross, previousGross),
               totalPaymentsChangePercent: countPercentageChange(

@@ -24,13 +24,15 @@ export interface CreateAppOptions {
   corsOrigins?: readonly string[];
   trustProxy?: boolean | number;
   readinessTimeoutMs?: number;
+  configureRawRoutes?: (app: Express) => void;
   configureRoutes?: (app: Express) => void;
 }
 
 function sanitizedRequestUrl(url: string | undefined): string | undefined {
   return url
     ?.replace(/(\/api\/v1\/public\/payment-links\/)[^/?]+/u, "$1[REDACTED]")
-    .replace(/(\/api\/v1\/public\/checkout\/)[^/?]+/u, "$1[REDACTED]");
+    .replace(/(\/api\/v1\/public\/checkout\/)[^/?]+/u, "$1[REDACTED]")
+    .replace(/(\/api\/v1\/simulator\/sessions\/)[^/?]+/u, "$1[REDACTED]");
 }
 
 async function checkDependency(
@@ -61,6 +63,7 @@ export function createApp({
   corsOrigins = [],
   trustProxy = false,
   readinessTimeoutMs = 1_000,
+  configureRawRoutes,
   configureRoutes,
 }: CreateAppOptions) {
   const app = express();
@@ -81,6 +84,7 @@ export function createApp({
     }),
   );
   app.use(helmet());
+  configureRawRoutes?.(app);
   app.use(
     cors({
       credentials: true,

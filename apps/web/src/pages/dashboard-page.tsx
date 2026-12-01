@@ -142,12 +142,15 @@ export function DashboardPage() {
                 trend="neutral"
               />
               <MetricCard
-                label="Net revenue"
+                label={data.netRevenueComplete ? "Net revenue" : "Net revenue (known fees)"}
                 amountMinor={data.netRevenueMinor}
                 change={
                   <>
                     <CurrencyDisplay amountMinor={data.totalFeesMinor} currency={data.currency} />{" "}
-                    in processing fees
+                    in confirmed processing fees
+                    {data.pendingFeePayments > 0
+                      ? ` · ${data.pendingFeePayments} fee reconciliation pending`
+                      : ""}
                   </>
                 }
                 trend="neutral"

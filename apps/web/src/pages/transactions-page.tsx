@@ -99,14 +99,29 @@ function TransactionDetails({
                 ],
                 [
                   "Processing fee",
-                  <CurrencyDisplay amountMinor={value.feeMinor} currency={value.currency} />,
+                  value.feeMinor === null ? (
+                    <span className="text-muted-foreground">Pending reconciliation</span>
+                  ) : (
+                    <CurrencyDisplay amountMinor={value.feeMinor} currency={value.currency} />
+                  ),
                 ],
                 [
                   "Net amount",
-                  <CurrencyDisplay amountMinor={value.netAmountMinor} currency={value.currency} />,
+                  value.netAmountMinor === null ? (
+                    <span className="text-muted-foreground">Pending reconciliation</span>
+                  ) : (
+                    <CurrencyDisplay amountMinor={value.netAmountMinor} currency={value.currency} />
+                  ),
                 ],
                 ["Method", methodLabels[value.paymentMethod]],
-                ["Provider", value.provider],
+                [
+                  "Provider",
+                  value.provider === "local_simulator"
+                    ? "Local simulator (fictional)"
+                    : value.provider === "stripe_test"
+                      ? "Stripe test mode"
+                      : value.provider,
+                ],
                 ["Customer email", value.customerEmail ?? "Not provided"],
                 ["Created", utcDate(value.createdAt)],
                 ["Completed", value.succeededAt ? utcDate(value.succeededAt) : "Not completed"],

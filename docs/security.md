@@ -72,8 +72,10 @@ management, and operational monitoring/alerting are missing. Production backup/r
 recovery, formal privacy/compliance controls, penetration testing, and incident response are also
 outside the current implementation.
 
-External payment processing, provider callbacks, cryptocurrency operations, and AI analysis are
-not implemented. Public checkout initiation creates only a pending fictional sandbox record.
-Dashboard metrics and transaction rows must not be interpreted as processed financial activity.
-Customer examples are fictional; raw provider credentials, card data, bank credentials, seed
-phrases, and private keys are neither stored nor returned.
+Optional Stripe webhook delivery authenticates through signature verification on the raw body
+rather than merchant sessions or browser CSRF. Live-mode Stripe credentials and events are rejected.
+Cryptocurrency operations and AI analysis are not implemented. Without Stripe credentials, public
+checkout creates only a pending sandbox record. Dashboard metrics and transaction rows must not be
+interpreted as live financial settlement. Customer examples are fictional; raw provider
+credentials, card data, bank credentials, seed phrases, and private keys are neither stored nor
+returned. See [stripe.md](stripe.md).

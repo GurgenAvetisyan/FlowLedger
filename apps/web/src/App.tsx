@@ -7,6 +7,7 @@ const RegisterPage = lazy(() => import("@/pages/register-page"));
 const ProtectedApp = lazy(() => import("@/protected-app"));
 const PublicCheckoutPage = lazy(() => import("@/pages/public-checkout-page"));
 const CheckoutStatusPage = lazy(() => import("@/pages/checkout-status-page"));
+const SimulatorCheckoutPage = lazy(() => import("@/pages/simulator-checkout-page"));
 
 export function App() {
   return (
@@ -14,6 +15,7 @@ export function App() {
       <Routes>
         <Route path="/pay/:token" element={<PublicCheckoutPage />} />
         <Route path="/checkout/:token/status" element={<CheckoutStatusPage />} />
+        <Route path="/simulator/checkout/:sessionId" element={<SimulatorCheckoutPage />} />
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />

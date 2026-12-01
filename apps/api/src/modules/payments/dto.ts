@@ -15,8 +15,10 @@ export function toPaymentSummary(payment: PaymentRow): PaymentSummary {
     merchantId: payment.merchantId,
     reference: payment.reference,
     amountMinor: payment.amountMinor.toString(),
-    feeMinor: payment.feeMinor.toString(),
-    netAmountMinor: (payment.amountMinor - payment.feeMinor).toString(),
+    feeMinor: payment.feeStatus === "pending" ? null : payment.feeMinor.toString(),
+    feeStatus: payment.feeStatus,
+    netAmountMinor:
+      payment.feeStatus === "pending" ? null : (payment.amountMinor - payment.feeMinor).toString(),
     currency: payment.currency,
     status: payment.status,
     paymentMethod: payment.paymentMethod,

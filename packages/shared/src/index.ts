@@ -113,6 +113,7 @@ export const paymentStatusSchema = z.enum([
 ]);
 export const paymentMethodSchema = z.enum(["card", "bank_transfer", "crypto", "unselected"]);
 export const paymentProviderSchema = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
+export const paymentFeeStatusSchema = z.enum(["known", "pending", "not_applicable"]);
 export const monetaryValueSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 export const positiveMonetaryValueSchema = monetaryValueSchema.refine(
   (value) => BigInt(value) > 0n,
@@ -130,8 +131,9 @@ export const paymentSummarySchema = z
     merchantId: z.string().uuid(),
     reference: z.string().min(1).max(64),
     amountMinor: positiveMonetaryValueSchema,
-    feeMinor: monetaryValueSchema,
-    netAmountMinor: monetaryValueSchema,
+    feeMinor: monetaryValueSchema.nullable(),
+    feeStatus: paymentFeeStatusSchema.default("known"),
+    netAmountMinor: monetaryValueSchema.nullable(),
     currency: currencyCodeSchema,
     status: paymentStatusSchema,
     paymentMethod: paymentMethodSchema,
@@ -180,6 +182,8 @@ export const dashboardComparisonSchema = z
   .object({
     grossRevenueMinor: monetaryValueSchema,
     netRevenueMinor: monetaryValueSchema,
+    netRevenueComplete: z.boolean().default(true),
+    pendingFeePayments: z.number().int().nonnegative().default(0),
     totalPayments: z.number().int().nonnegative(),
     grossRevenueChangePercent: z.number().finite().nullable(),
     totalPaymentsChangePercent: z.number().finite().nullable(),
@@ -199,6 +203,8 @@ export const dashboardMetricsSchema = z
     grossRevenueMinor: monetaryValueSchema,
     netRevenueMinor: monetaryValueSchema,
     totalFeesMinor: monetaryValueSchema,
+    netRevenueComplete: z.boolean().default(true),
+    pendingFeePayments: z.number().int().nonnegative().default(0),
     totalPayments: z.number().int().nonnegative(),
     successfulPayments: z.number().int().nonnegative(),
     failedPayments: z.number().int().nonnegative(),
@@ -330,6 +336,7 @@ export const publicPaymentLinkSchema = z
     amountMinor: paymentLinkAmountSchema,
     currency: z.literal("USD"),
     status: paymentLinkEffectiveStatusSchema,
+    checkoutMode: z.enum(["sandbox", "stripe_test", "local_simulator"]).default("local_simulator"),
     expiresAt: z.string().datetime({ offset: true }).nullable(),
   })
   .strict();
@@ -345,8 +352,36 @@ export const checkoutInitiationResponseSchema = z
     checkoutToken: publicTokenSchema,
     status: z.literal("pending"),
     expiresAt: z.string().datetime({ offset: true }),
+    mode: z.enum(["sandbox", "stripe_test", "local_simulator"]).default("local_simulator"),
+    providerStatus: z
+      .enum([
+        "not_applicable",
+        "creating",
+        "created",
+        "failed",
+        "indeterminate",
+        "reconciliation_required",
+      ])
+      .default("not_applicable"),
+    redirectUrl: z.string().url().nullable().default(null),
   })
-  .strict();
+  .strict()
+  .refine((value) => {
+    if (value.providerStatus !== "created" || value.redirectUrl === null) {
+      return (
+        value.mode === "sandbox" || value.providerStatus !== "created" || value.redirectUrl !== null
+      );
+    }
+    if (value.mode === "stripe_test") {
+      return /^https:\/\/checkout\.stripe\.com(?:\/|$)/u.test(value.redirectUrl);
+    }
+    if (value.mode === "local_simulator") {
+      return /^https?:\/\/[^/\s]+\/simulator\/checkout\/cs_sim_[A-Za-z0-9_-]+$/u.test(
+        value.redirectUrl,
+      );
+    }
+    return false;
+  }, "Created provider checkouts require a mode-appropriate redirect URL");
 
 export const checkoutPublicStatusSchema = z
   .object({
@@ -356,6 +391,16 @@ export const checkoutPublicStatusSchema = z
     paymentTitle: z.string().min(1).max(120),
     merchantName: z.string().min(1).max(120),
     expiresAt: z.string().datetime({ offset: true }),
+    providerStatus: z
+      .enum([
+        "not_applicable",
+        "creating",
+        "created",
+        "failed",
+        "indeterminate",
+        "reconciliation_required",
+      ])
+      .default("not_applicable"),
   })
   .strict();
 
@@ -377,6 +422,7 @@ export type CsrfResponse = z.infer<typeof csrfResponseSchema>;
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export type PaymentStatus = z.infer<typeof paymentStatusSchema>;
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
+export type PaymentFeeStatus = z.infer<typeof paymentFeeStatusSchema>;
 export type PaymentSummary = z.infer<typeof paymentSummarySchema>;
 export type PaymentDetails = z.infer<typeof paymentDetailsSchema>;
 export type PaymentEvent = z.infer<typeof paymentEventSchema>;

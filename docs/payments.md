@@ -1,8 +1,9 @@
 # Payments
 
-FlowLedger stores fictional sandbox payments as a domain foundation for merchant analytics,
-transaction inspection, and pending public checkout initiation. It does not capture, refund,
-settle, or externally process payments.
+FlowLedger stores merchant payments as a domain foundation for analytics, transaction inspection,
+and public checkout initiation. Sandbox checkout creates fictional pending records. When Stripe
+test mode is enabled, signed provider confirmation can advance those records. FlowLedger does not
+collect card data, issue refunds, settle funds, or process live charges.
 
 ## Data model and monetary precision
 
@@ -17,11 +18,12 @@ Database checks require a positive amount, a nonnegative fee no greater than the
 currency/reference/provider shapes, and a completion timestamp exactly when status is `succeeded`.
 No card number, CVV, private key, provider secret, or payment credential is stored.
 
-Payment-link checkout creates a payment with method `unselected`, provider
-`sandbox_checkout`, zero fees, and status `pending`. This record appears in the authorized
-merchant transaction list but does not contribute to gross or net revenue. A future verified
-provider event must select the actual payment method and drive any status transition; browser
-navigation and checkout initiation cannot mark a payment successful.
+Sandbox payment-link checkout creates a payment with method `unselected`, provider
+`sandbox_checkout`, `fee_status=not_applicable`, and status `pending`. Stripe-enabled checkout
+creates a pending card payment with provider `stripe_test` and `fee_status=pending` until
+authoritative fee data is available. Pending records appear in the authorized merchant transaction
+list but do not contribute to gross or net revenue. Browser navigation and checkout initiation
+cannot mark a payment successful.
 
 ## Status transitions
 
@@ -29,13 +31,16 @@ Supported statuses are `pending`, `processing`, `succeeded`, `failed`, and `expi
 
 - `pending` may become `processing`, `succeeded`, `failed`, or `expired`.
 - `processing` may become `succeeded`, `failed`, or `expired`.
-- `succeeded`, `failed`, and `expired` are terminal.
+- `succeeded` and `failed` are terminal for ordinary application transitions.
+- Provider reconciliation may advance an `expired` pending checkout to `succeeded` when Stripe
+  later confirms payment, so local timeout never discards authoritative provider success.
 
 An internal transition locks the payment row, verifies the current state, performs a conditional
 update, and appends a `status_changed` event in one database transaction. Concurrent terminal
-transitions are serialized; only the first valid transition can commit. Public mutation endpoints
-are intentionally absent. Public checkout initiation is the sole public payment-creation path and
-always uses the server-owned payment-link terms described in [payment-links.md](payment-links.md).
+transitions are serialized; only the first valid success can commit revenue. Public mutation
+endpoints are intentionally absent. Public checkout initiation is the sole public payment-creation
+path and always uses the server-owned payment-link terms described in
+[payment-links.md](payment-links.md) and [stripe.md](stripe.md).
 
 ## Read APIs
 

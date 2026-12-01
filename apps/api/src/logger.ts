@@ -22,6 +22,19 @@ const redactedPaths = [
   "*.publicToken",
   "customerEmail",
   "*.customerEmail",
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+  "SIMULATOR_WEBHOOK_SECRET",
+  "stripeSignature",
+  "*.stripeSignature",
+  "req.headers['stripe-signature']",
+  "req.headers['flowledger-simulator-signature']",
+  "checkoutToken",
+  "*.checkoutToken",
+  "checkoutUrl",
+  "*.checkoutUrl",
+  "redirectUrl",
+  "*.redirectUrl",
 ];
 
 export function createLogger(level = "info"): Logger {

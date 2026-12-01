@@ -39,7 +39,11 @@ export class CheckoutRateLimiter {
     return createHmac("sha256", this.secret).update(value).digest("hex");
   }
 
-  async consume(scope: "link" | "checkout", ip: string, token: string): Promise<void> {
+  async consume(
+    scope: "link" | "checkout" | "simulator",
+    ip: string,
+    token: string,
+  ): Promise<void> {
     const result = await bounded(
       this.redis.eval(fixedWindowScript, {
         keys: [

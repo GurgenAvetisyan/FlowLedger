@@ -19,8 +19,22 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1796087600000,
+      "when": 1796052003534,
       "tag": "0002_clever_sister_grimm",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796113987724,
+      "tag": "0003_condemned_archangel",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796120000000,
+      "tag": "0004_simulator_checkout_states",
       "breakpoints": true
     }
   ]

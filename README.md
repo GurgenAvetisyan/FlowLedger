@@ -2,12 +2,13 @@
 
 FlowLedger is a portfolio fintech SaaS application for exploring secure merchant workspace
 architecture. It provides account registration, Redis-backed sessions, merchant memberships,
-database-backed sandbox payment analytics, transaction inspection, reusable payment links, and
-pending public sandbox checkout initiation in a TypeScript modular monolith.
+database-backed payment analytics, transaction inspection, reusable payment links, public checkout
+initiation, a default self-contained local payment simulator, and optional Stripe test-mode hosted
+Checkout with signed webhooks in a TypeScript modular monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
-Financial records are explicitly fictional sandbox data. External payment processing,
-cryptocurrency operations, and AI analysis are not implemented.
+Default simulator payments are explicitly fictional. Optional Stripe test-mode charges are still not
+live money movement. Connect, cryptocurrency operations, and AI analysis are not implemented.
 
 ## Current functionality
 
@@ -20,7 +21,9 @@ cryptocurrency operations, and AI analysis are not implemented.
 - Merchant-scoped dashboard analytics with exact integer-minor-unit calculations
 - Searchable, filterable, sortable, paginated sandbox transactions with status history
 - Role-aware payment-link management with fixed USD amounts and effective expiration
-- Unauthenticated sandbox checkout initiation with PostgreSQL-backed idempotency
+- Unauthenticated checkout initiation with PostgreSQL-backed idempotency
+- Default local payment simulator with labelled test scenarios and signed simulator events
+- Optional Stripe test-mode hosted Checkout, signed webhooks, and bounded reconciliation
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 
@@ -73,25 +76,29 @@ browser requests relative `/api` paths, which Vite proxies to `API_TARGET`.
 
 ## Docker setup
 
-Start the complete hot-reload development stack:
+The default Compose path is self-contained. No Stripe account or external payment credentials are
+required:
 
 ```sh
+git clone <repository-url>
+cd FlowLedger
 cp .env.example .env
-docker compose up --build
-```
-
-Open `http://localhost:4173`. PostgreSQL and Redis remain on Docker's internal network and use named
-volumes. Web and API bind to `127.0.0.1` by default; `WEB_HOST`, `API_HOST`, `WEB_PORT`, and
-`API_PORT` can override the published addresses and ports. The Compose `SESSION_SECRET` fallback is
-a visible development-only value, and `TRUST_PROXY` safely defaults to `false`. Set a random secret
-and an exact proxy hop count for any shared or deployed environment. Application containers run
-without root privileges, drop Linux capabilities, and enable `no-new-privileges`.
-
-Apply committed migrations as an explicit one-off operation; application startup never migrates:
-
-```sh
+docker compose up --build -d
 docker compose --profile tools run --rm migrate
 ```
+
+Open `http://localhost:4173`. Create an account, add a payment link, open the public `/pay/:token`
+URL, and continue into the local simulator checkout to exercise succeed/fail/pending/expire
+scenarios. Simulated payments appear in the merchant dashboard and transaction history as
+`local_simulator` records.
+
+PostgreSQL and Redis remain on Docker's internal network and use named volumes. Web and API bind to
+`127.0.0.1` by default; `WEB_HOST`, `API_HOST`, `WEB_PORT`, and `API_PORT` can override the published
+addresses and ports. The Compose `SESSION_SECRET` fallback is a visible development-only value, and
+`TRUST_PROXY` safely defaults to `false`. Set a random secret and an exact proxy hop count for any
+shared or deployed environment. Application containers run without root privileges, drop Linux
+capabilities, and enable `no-new-privileges`. Application startup never migrates; use the migrate
+profile command above after the database is healthy.
 
 Production image targets can be built independently:
 
@@ -123,7 +130,10 @@ PostgreSQL and Redis-specific URL protocols and validates all values at startup.
 or real credentials. `SESSION_SECRET` must contain at least 32 characters. Keep `TRUST_PROXY=false`
 without a trusted reverse proxy; behind one, configure the exact hop count and terminate HTTPS
 before enabling production Secure cookies. `CHECKOUT_RATE_LIMIT_WINDOW_MS` and
-`CHECKOUT_RATE_LIMIT_MAX` bound public link and checkout traffic.
+`CHECKOUT_RATE_LIMIT_MAX` bound public link and checkout traffic. `PAYMENT_PROVIDER` defaults to
+`simulator`. Set `PAYMENT_PROVIDER=stripe` with Stripe test-mode secrets only when exercising the
+optional Stripe integration. See [docs/payment-simulator.md](docs/payment-simulator.md) and
+[docs/stripe.md](docs/stripe.md).
 
 ## Lifecycle and security controls
 
@@ -162,7 +172,8 @@ pnpm test:integration
 The integration suite resets the test database's `public` schema; never point it at development or
 production data. See [docs/database.md](docs/database.md), [docs/payments.md](docs/payments.md),
 [docs/analytics.md](docs/analytics.md), [docs/authentication.md](docs/authentication.md), and
-[docs/payment-links.md](docs/payment-links.md), and [docs/security.md](docs/security.md).
+[docs/payment-links.md](docs/payment-links.md), [docs/payment-simulator.md](docs/payment-simulator.md),
+[docs/stripe.md](docs/stripe.md), and [docs/security.md](docs/security.md).
 
 To populate one authorized development merchant with fictional records:
 
@@ -178,18 +189,22 @@ payments unchanged when repeated.
 ## Product boundaries and roadmap
 
 Authentication, merchant memberships, payment records, dashboard metrics, charts, transaction
-filters, payment history, payment links, and pending checkout sessions use the API and PostgreSQL.
-All included payment records are fictional sandbox examples. See
-[docs/design-system.md](docs/design-system.md).
+filters, payment history, payment links, checkout sessions, and the local payment simulator use the
+API and PostgreSQL. Included payment records are fictional unless an operator separately configures
+and verifies Stripe test mode. See [docs/design-system.md](docs/design-system.md).
 
-Planned product areas include external payment processing, customer management, cryptocurrency
-payments, and financial insights. They require separate domain models, threat analysis,
-authorization rules, and integration design before implementation.
+Optional Stripe test-mode setup and recovery details are documented in
+[docs/stripe.md](docs/stripe.md). Planned product areas include customer management,
+cryptocurrency payments, live Stripe operations, Connect/payouts, and financial insights. They
+require separate domain models, threat analysis, authorization rules, and integration design before
+implementation.
 
 ## Known limitations
 
 Email verification, password recovery, MFA, account recovery, audit events, secret/key rotation,
 production secret management, operational monitoring, backup automation, production deployment,
-provider-confirmed payment completion, card or bank credential collection, and external provider
-reconciliation are not implemented. Public checkout creates only a pending fictional sandbox
-payment. FlowLedger must not be used as a production financial platform.
+Stripe Connect, live charges, refunds, payouts, and card collection inside FlowLedger are not
+implemented. The default simulator proves local checkout, signed events, idempotency, and merchant
+visibility; it is not Stripe end-to-end verification. With `PAYMENT_PROVIDER=stripe`, payment
+confirmation still depends on signed webhook or explicit reconciliation rather than browser
+redirects. FlowLedger must not be used as a production financial platform.

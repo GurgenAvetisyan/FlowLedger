@@ -3,13 +3,15 @@ import { ZodError } from "zod";
 import { parseEnv } from "./config.js";
 
 const SESSION_SECRET = "test-session-secret-with-at-least-32-characters";
+const PUBLIC_APP_URL = "http://localhost:4173";
 
 describe("environment configuration", () => {
-  it("applies safe defaults", () => {
+  it("applies safe defaults with the local payment simulator", () => {
     const config = parseEnv({
       DATABASE_URL: "postgresql://user:password@localhost:5432/flowledger",
       REDIS_URL: "redis://localhost:6379",
       SESSION_SECRET,
+      PUBLIC_APP_URL,
     });
 
     expect(config.API_PORT).toBe(3001);
@@ -17,10 +19,28 @@ describe("environment configuration", () => {
     expect(config.CORS_ORIGINS).toEqual([]);
     expect(config.READINESS_TIMEOUT_MS).toBeGreaterThan(0);
     expect(config.REDIS_RECONNECT_MAX_ATTEMPTS).toBeGreaterThan(0);
+    expect(config.PAYMENT_PROVIDER).toBe("simulator");
+    expect(config.STRIPE_ENABLED).toBe(false);
+    expect(config.SIMULATOR_WEBHOOK_SECRET).toBeUndefined();
+  });
+
+  it("starts without Stripe credentials in simulator mode", () => {
+    const config = parseEnv({
+      DATABASE_URL: "postgresql://user:password@localhost:5432/flowledger",
+      REDIS_URL: "redis://localhost:6379",
+      SESSION_SECRET,
+      PUBLIC_APP_URL,
+      PAYMENT_PROVIDER: "simulator",
+    });
+    expect(config.PAYMENT_PROVIDER).toBe("simulator");
+    expect(config.STRIPE_SECRET_KEY).toBeUndefined();
+    expect(config.STRIPE_WEBHOOK_SECRET).toBeUndefined();
   });
 
   it("rejects missing infrastructure URLs and invalid ports", () => {
-    expect(() => parseEnv({ API_PORT: "invalid", SESSION_SECRET })).toThrow(ZodError);
+    expect(() => parseEnv({ API_PORT: "invalid", SESSION_SECRET, PUBLIC_APP_URL })).toThrow(
+      ZodError,
+    );
   });
 
   it.each([
@@ -28,11 +48,13 @@ describe("environment configuration", () => {
       DATABASE_URL: "https://user:password@localhost/database",
       REDIS_URL: "redis://localhost:6379",
       SESSION_SECRET,
+      PUBLIC_APP_URL,
     },
     {
       DATABASE_URL: "postgresql://user:password@localhost/database",
       REDIS_URL: "https://localhost:6379",
       SESSION_SECRET,
+      PUBLIC_APP_URL,
     },
   ])("rejects invalid infrastructure URL protocols", (environment) => {
     expect(() => parseEnv(environment)).toThrow(ZodError);
@@ -43,6 +65,7 @@ describe("environment configuration", () => {
       DATABASE_URL: "postgres://user:password@localhost/flowledger",
       REDIS_URL: "rediss://localhost:6379",
       SESSION_SECRET,
+      PUBLIC_APP_URL,
       CORS_ORIGINS: "https://app.example.com, http://localhost:3000",
     });
 
@@ -55,6 +78,7 @@ describe("environment configuration", () => {
         DATABASE_URL: "postgresql://user:password@localhost/flowledger",
         REDIS_URL: "redis://localhost:6379",
         SESSION_SECRET: "too-short",
+        PUBLIC_APP_URL,
       }),
     ).toThrow(ZodError);
     expect(
@@ -62,6 +86,7 @@ describe("environment configuration", () => {
         DATABASE_URL: "postgresql://user:password@localhost/flowledger",
         REDIS_URL: "redis://localhost:6379",
         SESSION_SECRET,
+        PUBLIC_APP_URL,
         TRUST_PROXY: "2",
       }).TRUST_PROXY,
     ).toBe(2);
@@ -70,7 +95,45 @@ describe("environment configuration", () => {
         DATABASE_URL: "postgresql://user:password@localhost/flowledger",
         REDIS_URL: "redis://localhost:6379",
         SESSION_SECRET,
+        PUBLIC_APP_URL,
         TRUST_PROXY: "true",
+      }),
+    ).toThrow(ZodError);
+  });
+
+  it("requires complete test-mode Stripe configuration for PAYMENT_PROVIDER=stripe", () => {
+    const base = {
+      DATABASE_URL: "postgresql://user:password@localhost/flowledger",
+      REDIS_URL: "redis://localhost:6379",
+      SESSION_SECRET,
+      PUBLIC_APP_URL,
+      PAYMENT_PROVIDER: "stripe",
+    };
+    expect(() => parseEnv(base)).toThrow(ZodError);
+    expect(() =>
+      parseEnv({
+        ...base,
+        STRIPE_SECRET_KEY: "sk_live_not_allowed",
+        STRIPE_WEBHOOK_SECRET: "whsec_example",
+      }),
+    ).toThrow(ZodError);
+    const config = parseEnv({
+      ...base,
+      STRIPE_SECRET_KEY: "sk_test_example",
+      STRIPE_WEBHOOK_SECRET: "whsec_example",
+    });
+    expect(config.PAYMENT_PROVIDER).toBe("stripe");
+    expect(config.PUBLIC_APP_URL).toBe(PUBLIC_APP_URL);
+  });
+
+  it("treats legacy STRIPE_ENABLED=true as Stripe provider selection", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:password@localhost/flowledger",
+        REDIS_URL: "redis://localhost:6379",
+        SESSION_SECRET,
+        PUBLIC_APP_URL,
+        STRIPE_ENABLED: "true",
       }),
     ).toThrow(ZodError);
   });

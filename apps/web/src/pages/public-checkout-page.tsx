@@ -8,6 +8,29 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, Skeleton } from "@/components/ui/display";
 import { FieldError, Input, Label } from "@/components/ui/form";
 import { paymentLinkQueryKeys, paymentLinksApi } from "@/lib/api-client";
+import { redirectToSimulatorCheckout, redirectToStripeCheckout } from "@/lib/external-navigation";
+
+function checkoutCopy(mode: "sandbox" | "stripe_test" | "local_simulator") {
+  if (mode === "stripe_test") {
+    return {
+      title: "Stripe test-mode checkout",
+      body: "Payment details are collected securely by Stripe in test mode. No real money will move.",
+      cta: "Continue to secure payment",
+    };
+  }
+  if (mode === "local_simulator") {
+    return {
+      title: "Local payment simulator",
+      body: "This demo uses FlowLedger's self-contained simulator. No card numbers, banking credentials, or external payment APIs are used.",
+      cta: "Continue to simulator checkout",
+    };
+  }
+  return {
+    title: "Sandbox checkout",
+    body: "External payment processing is not connected. No card or banking details will be requested, and no money will move.",
+    cta: "Create sandbox payment",
+  };
+}
 
 export default function PublicCheckoutPage() {
   const { token = "" } = useParams();
@@ -28,7 +51,17 @@ export default function PublicCheckoutPage() {
         { customerEmail: customerEmail.trim() || null },
         idempotencyKey.current,
       ),
-    onSuccess: (result) => navigate(`/checkout/${result.checkoutToken}/status`),
+    onSuccess: (result) => {
+      if (result.mode === "stripe_test" && result.redirectUrl) {
+        redirectToStripeCheckout(result.redirectUrl);
+        return;
+      }
+      if (result.mode === "local_simulator" && result.redirectUrl) {
+        redirectToSimulatorCheckout(result.redirectUrl);
+        return;
+      }
+      navigate(`/checkout/${result.checkoutToken}/status`);
+    },
   });
   const submit = () => {
     if (customerEmail.trim() && !emailSchema.safeParse(customerEmail).success) {
@@ -38,6 +71,7 @@ export default function PublicCheckoutPage() {
     setEmailError(undefined);
     checkout.mutate();
   };
+  const copy = checkoutCopy(link.data?.checkoutMode ?? "local_simulator");
 
   return (
     <main className="min-h-screen bg-background px-4 py-10 text-foreground sm:py-16">
@@ -56,7 +90,7 @@ export default function PublicCheckoutPage() {
               <div>
                 <h1 className="text-xl font-semibold">Payment link unavailable</h1>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  This sandbox link could not be found or loaded.
+                  This payment link could not be found or loaded.
                 </p>
                 <Button className="mt-5" variant="outline" onClick={() => void link.refetch()}>
                   <RefreshCw className="mr-2 size-4" /> Retry
@@ -110,11 +144,8 @@ export default function PublicCheckoutPage() {
                 {emailError ? <FieldError>{emailError}</FieldError> : null}
               </div>
               <div className="rounded-lg border border-warning/30 bg-warning/10 p-4 text-sm">
-                <p className="font-medium">Sandbox checkout</p>
-                <p className="mt-1 text-muted-foreground">
-                  External payment processing is not connected. No card or banking details will be
-                  requested, and no money will move.
-                </p>
+                <p className="font-medium">{copy.title}</p>
+                <p className="mt-1 text-muted-foreground">{copy.body}</p>
               </div>
               {checkout.isError ? (
                 <FieldError>
@@ -122,11 +153,11 @@ export default function PublicCheckoutPage() {
                 </FieldError>
               ) : null}
               <Button className="w-full" size="lg" disabled={checkout.isPending} onClick={submit}>
-                {checkout.isPending ? "Creating sandbox payment…" : "Create sandbox payment"}
+                {checkout.isPending ? "Preparing secure checkout…" : copy.cta}
               </Button>
               <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
                 <ShieldCheck className="size-4" aria-hidden="true" />
-                No payment credentials are collected.
+                FlowLedger does not collect payment credentials.
               </p>
             </CardContent>
           </Card>

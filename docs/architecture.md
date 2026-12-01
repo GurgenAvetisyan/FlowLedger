@@ -3,21 +3,23 @@
 ## Purpose and product boundary
 
 FlowLedger is a modular-monolith demonstration of a secure merchant workspace. Its implemented
-server-side domains are identity, authentication, users, merchants, merchant memberships, sandbox
-payments, payment status history, merchant analytics, payment links, and pending public sandbox
-checkout initiation. External payment processing, payment-provider events, cryptocurrency, AI,
-and general-ledger accounting are planned product areas rather than current capabilities.
-FlowLedger is not a production-ready financial platform. New modules and architecture changes
-require explicit approval and documentation before implementation.
+server-side domains are identity, authentication, users, merchants, merchant memberships, payments,
+payment status history, merchant analytics, payment links, public checkout initiation, a default
+local payment simulator, optional Stripe test-mode Checkout, and signed provider webhook
+reconciliation.
+Cryptocurrency, Stripe Connect, live charges, refunds/payouts, AI, and general-ledger accounting
+remain planned product areas rather than current capabilities. FlowLedger is not a production-ready
+financial platform. New modules and architecture changes require explicit approval and documentation
+before implementation.
 
 ## Workspace boundaries
 
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
 - `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
-  modules. Its `auth`, `users`, `merchants`, `payments`, and `payment-links` modules own the
-  implemented server-side domains. App initialization is separate from the process entrypoint so
-  dependencies can be injected in tests.
+  modules. Its `auth`, `users`, `merchants`, `payments`, `payment-links`, and `payment-providers`
+  modules own the implemented server-side domains. App initialization is separate from the process
+  entrypoint so dependencies can be injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
@@ -64,11 +66,13 @@ supplement, but never replace, application authorization.
 Payment-link management is an authenticated merchant boundary. Public link reads and checkout
 initiation form a separate narrow boundary: opaque link tokens select fixed server-owned terms,
 opaque checkout tokens expose only status, and PostgreSQL transactions provide idempotency and
-deactivation concurrency guarantees. A public checkout creates a pending sandbox payment; only a
-future verified provider integration may complete it. See [database.md](database.md),
-[payments.md](payments.md), [payment-links.md](payment-links.md),
-[analytics.md](analytics.md), [authentication.md](authentication.md), and
-[security.md](security.md).
+deactivation concurrency guarantees. By default, checkout uses the local payment simulator: a provider operation record, same-origin
+simulator redirect, and signed simulator events confirm payment through the shared webhook
+pipeline. When `PAYMENT_PROVIDER=stripe`, checkout uses Stripe-hosted Checkout instead; only signed
+Stripe webhook verification or explicit reconciliation may confirm those payments. See
+[database.md](database.md), [payments.md](payments.md), [payment-links.md](payment-links.md),
+[payment-simulator.md](payment-simulator.md), [stripe.md](stripe.md), [analytics.md](analytics.md),
+[authentication.md](authentication.md), and [security.md](security.md).
 
 ## Testing strategy
 

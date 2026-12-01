@@ -10,11 +10,12 @@
     "start": "node dist/server.js",
     "lint": "eslint src drizzle.config.ts --max-warnings=0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src --exclude src/integration/**",
-    "test:integration": "vitest run src/integration",
+    "test": "vitest run src --exclude '**/integration/**'",
+    "test:integration": "vitest run src/integration --no-file-parallelism",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed:sandbox": "tsx src/db/seed-sandbox.ts"
+    "db:seed:sandbox": "tsx src/db/seed-sandbox.ts",
+    "stripe:reconcile": "tsx src/reconcile-stripe-checkout.ts"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",
@@ -30,6 +31,7 @@
     "pino": "9.6.0",
     "pino-http": "10.4.0",
     "redis": "4.7.0",
+    "stripe": "23.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { csrfSync } from "csrf-sync";
 import session from "express-session";
 import { createApp } from "./app.js";
@@ -13,11 +14,49 @@ import { DrizzleMerchantRepository } from "./modules/merchants/repository.js";
 import { CheckoutRateLimiter } from "./modules/payment-links/rate-limit.js";
 import { DrizzlePaymentLinkRepository } from "./modules/payment-links/repository.js";
 import { configurePaymentLinkRoutes } from "./modules/payment-links/routes.js";
+import { configureSimulatorRoutes } from "./modules/payment-providers/simulator/routes.js";
+import { LocalPaymentSimulator } from "./modules/payment-providers/simulator/provider.js";
+import { StripeCheckoutProvider } from "./modules/payment-providers/stripe/provider.js";
+import { configureStripeWebhookRoute } from "./modules/payment-providers/stripe/webhook-route.js";
+import type { CheckoutProvider } from "./modules/payment-providers/types.js";
+import { ProviderWebhookService } from "./modules/payment-providers/webhook-service.js";
 import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
 import { configurePaymentRoutes } from "./modules/payments/routes.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
 import { createRedis } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
+
+function simulatorWebhookSecret(config: AppConfig): string {
+  return (
+    config.SIMULATOR_WEBHOOK_SECRET ??
+    createHmac("sha256", config.SESSION_SECRET).update("flowledger-simulator").digest("hex")
+  );
+}
+
+export function createCheckoutProvider(
+  config: AppConfig,
+  database: ReturnType<typeof createDatabase>["db"],
+): { provider: CheckoutProvider; simulator?: LocalPaymentSimulator } {
+  if (config.PAYMENT_PROVIDER === "stripe") {
+    return {
+      provider: new StripeCheckoutProvider({
+        secretKey: config.STRIPE_SECRET_KEY!,
+        webhookSecret: config.STRIPE_WEBHOOK_SECRET!,
+        publicAppUrl: config.PUBLIC_APP_URL!,
+        timeoutMs: config.STRIPE_REQUEST_TIMEOUT_MS,
+        maxNetworkRetries: config.STRIPE_NETWORK_RETRIES,
+        webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+        accountId: config.STRIPE_ACCOUNT_ID,
+      }),
+    };
+  }
+  const simulator = new LocalPaymentSimulator(database, {
+    publicAppUrl: config.PUBLIC_APP_URL!,
+    webhookSecret: simulatorWebhookSecret(config),
+    webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+  });
+  return { provider: simulator, simulator };
+}
 
 export function createProductionRuntime(config: AppConfig) {
   const logger = createLogger(config.LOG_LEVEL);
@@ -37,7 +76,9 @@ export function createProductionRuntime(config: AppConfig) {
   const authRepository = new DrizzleAuthRepository(database.db);
   const merchantRepository = new DrizzleMerchantRepository(database.db);
   const paymentRepository = new DrizzlePaymentRepository(database.db);
-  const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db);
+  const { provider: checkoutProvider, simulator } = createCheckoutProvider(config, database.db);
+  const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db, checkoutProvider);
+  const webhookService = new ProviderWebhookService(database.db, checkoutProvider);
   const sessionStore = new BoundedRedisSessionStore(
     redis.client,
     "flowledger:session:",
@@ -66,6 +107,21 @@ export function createProductionRuntime(config: AppConfig) {
     corsOrigins: config.CORS_ORIGINS,
     trustProxy: config.TRUST_PROXY,
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
+    configureRawRoutes: (router) => {
+      if (checkoutProvider.id === "stripe_test") {
+        configureStripeWebhookRoute(router, checkoutProvider, webhookService);
+        return;
+      }
+      if (simulator) {
+        configureSimulatorRoutes(router, {
+          simulator,
+          webhookService,
+          database: database.db,
+          rateLimiter: checkoutRateLimiter,
+          allowedOrigins,
+        });
+      }
+    },
     configureRoutes: (router) => {
       router.use(
         session({

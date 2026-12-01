@@ -173,6 +173,49 @@ export const paymentLinksApi = {
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(input),
     }),
-  status: (token: string) =>
-    request(`/api/v1/public/checkout/${token}/status`, checkoutPublicStatusSchema),
+  status: (token: string, signal?: AbortSignal) =>
+    request(`/api/v1/public/checkout/${token}/status`, checkoutPublicStatusSchema, { signal }),
+};
+
+const simulatorSessionSchema = z
+  .object({
+    providerSessionId: z.string().regex(/^cs_sim_[A-Za-z0-9_-]+$/),
+    checkoutToken: z.string().min(16).max(128),
+    checkoutState: z.enum(["open", "complete", "expired"]),
+    paymentState: z.enum(["unpaid", "paid", "no_payment_required"]),
+    amountMinor: z.string().regex(/^[0-9]+$/),
+    currency: z.literal("USD"),
+    expiresAt: z.string().datetime({ offset: true }),
+    feeStatus: z.enum(["pending", "known"]),
+    feeMinor: z.string().regex(/^[0-9]+$/),
+    simulated: z.literal(true),
+    scenarios: z.array(z.string()),
+  })
+  .strict();
+
+const simulatorScenarioResultSchema = z
+  .object({
+    applied: z.string(),
+    eventCount: z.number().int().nonnegative(),
+    checkoutState: z.enum(["open", "complete", "expired"]),
+    paymentState: z.enum(["unpaid", "paid", "no_payment_required"]),
+    feeStatus: z.enum(["pending", "known"]),
+    feeMinor: z.string().regex(/^[0-9]+$/),
+    simulated: z.literal(true),
+  })
+  .strict();
+
+export const simulatorApi = {
+  session: (providerSessionId: string) =>
+    request(`/api/v1/simulator/sessions/${providerSessionId}`, simulatorSessionSchema),
+  applyScenario: (providerSessionId: string, scenario: string) =>
+    request(
+      `/api/v1/simulator/sessions/${providerSessionId}/scenarios`,
+      simulatorScenarioResultSchema,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario }),
+      },
+    ),
 };

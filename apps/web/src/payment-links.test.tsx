@@ -3,9 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { redirectToSimulatorCheckout, redirectToStripeCheckout } from "./lib/external-navigation";
 import { decimalAmountToMinor } from "./pages/payment-links-page";
 import { ThemeProvider } from "./providers/theme-provider";
 import { preloadRoutes } from "./test/preload-routes";
+
+vi.mock("./lib/external-navigation", () => ({
+  redirectToStripeCheckout: vi.fn(),
+  redirectToSimulatorCheckout: vi.fn(),
+}));
 
 const userId = "11111111-1111-4111-8111-111111111111";
 const merchantId = "22222222-2222-4222-8222-222222222222";
@@ -97,6 +103,7 @@ function merchantApi(role: "owner" | "admin" | "viewer" = "owner") {
 beforeAll(preloadRoutes);
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
   vi.restoreAllMocks();
   window.localStorage.clear();
 });
@@ -178,7 +185,7 @@ describe("payment-link management", () => {
   });
 });
 
-describe("public sandbox checkout", () => {
+describe("public checkout", () => {
   it("opens without authentication and displays unavailable link states accurately", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       json({
@@ -188,6 +195,7 @@ describe("public sandbox checkout", () => {
         amountMinor: link.amountMinor,
         currency: "USD",
         status: "expired",
+        checkoutMode: "local_simulator",
         expiresAt: "2026-03-01T11:00:00.000Z",
       }),
     );
@@ -214,6 +222,9 @@ describe("public sandbox checkout", () => {
                 checkoutToken,
                 status: "pending",
                 expiresAt: "2026-03-01T12:30:00.000Z",
+                mode: "sandbox",
+                providerStatus: "not_applicable",
+                redirectUrl: null,
               }),
         );
       }
@@ -237,6 +248,7 @@ describe("public sandbox checkout", () => {
           amountMinor: link.amountMinor,
           currency: "USD",
           status: "active",
+          checkoutMode: "sandbox",
           expiresAt: null,
         }),
       );
@@ -249,9 +261,163 @@ describe("public sandbox checkout", () => {
       await screen.findByText(/Retry uses the same protected request key/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create sandbox payment" }));
-    expect(await screen.findByText(/This sandbox payment is awaiting/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/awaiting authoritative provider confirmation/),
+    ).toBeInTheDocument();
 
     expect(checkoutRequests).toHaveLength(2);
     expect(checkoutRequests[0]?.headers).toEqual(checkoutRequests[1]?.headers);
+  });
+
+  it("redirects local simulator checkout only to same-origin simulator URLs", async () => {
+    const redirectUrl = "http://localhost:4173/simulator/checkout/cs_sim_exampleSession";
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/checkout")) {
+        return Promise.resolve(
+          json({
+            checkoutToken,
+            status: "pending",
+            expiresAt: "2026-03-01T12:32:00.000Z",
+            mode: "local_simulator",
+            providerStatus: "created",
+            redirectUrl,
+          }),
+        );
+      }
+      return Promise.resolve(
+        json({
+          merchantName: "Northwind",
+          title: link.title,
+          description: link.description,
+          amountMinor: link.amountMinor,
+          currency: "USD",
+          status: "active",
+          checkoutMode: "local_simulator",
+          expiresAt: null,
+        }),
+      );
+    });
+    renderApp(`/pay/${publicToken}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to simulator checkout" }));
+    await waitFor(() => expect(redirectToSimulatorCheckout).toHaveBeenCalledWith(redirectUrl));
+    expect(screen.getByText("Local payment simulator")).toBeInTheDocument();
+  });
+
+  it("redirects a Stripe-enabled checkout only to the validated hosted URL", async () => {
+    const redirectUrl = "https://checkout.stripe.com/c/pay/cs_test_example";
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/checkout")) {
+        return Promise.resolve(
+          json({
+            checkoutToken,
+            status: "pending",
+            expiresAt: "2026-03-01T12:32:00.000Z",
+            mode: "stripe_test",
+            providerStatus: "created",
+            redirectUrl,
+          }),
+        );
+      }
+      return Promise.resolve(
+        json({
+          merchantName: "Northwind",
+          title: link.title,
+          description: link.description,
+          amountMinor: link.amountMinor,
+          currency: "USD",
+          status: "active",
+          checkoutMode: "stripe_test",
+          expiresAt: null,
+        }),
+      );
+    });
+    renderApp(`/pay/${publicToken}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to secure payment" }));
+    await waitFor(() => expect(redirectToStripeCheckout).toHaveBeenCalledWith(redirectUrl));
+    expect(screen.getByText("Stripe test-mode checkout")).toBeInTheDocument();
+  });
+
+  it("rejects an unexpected provider redirect and preserves a retryable error", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/checkout")) {
+        return Promise.resolve(
+          json({
+            checkoutToken,
+            status: "pending",
+            expiresAt: "2026-03-01T12:32:00.000Z",
+            mode: "stripe_test",
+            providerStatus: "created",
+            redirectUrl: "https://attacker.example/checkout",
+          }),
+        );
+      }
+      return Promise.resolve(
+        json({
+          merchantName: "Northwind",
+          title: link.title,
+          description: link.description,
+          amountMinor: link.amountMinor,
+          currency: "USD",
+          status: "active",
+          checkoutMode: "stripe_test",
+          expiresAt: null,
+        }),
+      );
+    });
+    renderApp(`/pay/${publicToken}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to secure payment" }));
+    expect(await screen.findByText(/Checkout could not be created/)).toBeInTheDocument();
+    expect(redirectToStripeCheckout).not.toHaveBeenCalled();
+  });
+
+  it("shows pending status after a success URL return and stops polling on terminal outcomes", async () => {
+    let statusCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes(`/checkout/${checkoutToken}/status`)) {
+        statusCalls += 1;
+        return Promise.resolve(
+          json({
+            status: statusCalls === 1 ? "pending" : "succeeded",
+            amountMinor: link.amountMinor,
+            currency: "USD",
+            paymentTitle: link.title,
+            merchantName: "Northwind",
+            expiresAt: "2026-03-01T12:32:00.000Z",
+            providerStatus: "created",
+          }),
+        );
+      }
+      return Promise.resolve(json({ error: "Unexpected request" }, 500));
+    });
+    renderApp(`/checkout/${checkoutToken}/status`);
+    expect(
+      await screen.findByText(/awaiting authoritative provider confirmation/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/has confirmed this payment/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/awaiting authoritative provider confirmation/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps cancel returns non-terminal and surfaces reconciliation messaging", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      json({
+        status: "pending",
+        amountMinor: link.amountMinor,
+        currency: "USD",
+        paymentTitle: link.title,
+        merchantName: "Northwind",
+        expiresAt: "2026-03-01T12:32:00.000Z",
+        providerStatus: "reconciliation_required",
+      }),
+    );
+    renderApp(`/checkout/${checkoutToken}/status`);
+    expect(await screen.findByText(/requires operator reconciliation/)).toBeInTheDocument();
+    expect(screen.queryByText(/has confirmed this payment/)).not.toBeInTheDocument();
   });
 });

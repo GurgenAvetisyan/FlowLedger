@@ -187,8 +187,16 @@ export function configurePaymentLinkRoutes(
       if (result.outcome === "conflict") {
         throw new HttpError(409, "Idempotency key already used with different request data");
       }
+      const responseStatus =
+        result.outcome === "created"
+          ? result.value.providerStatus === "created" ||
+            result.value.providerStatus === "not_applicable" ||
+            result.value.providerStatus === undefined
+            ? 201
+            : 202
+          : 200;
       response
-        .status(result.outcome === "created" ? 201 : 200)
+        .status(responseStatus)
         .set("Cache-Control", "private, no-store")
         .json(checkoutInitiationResponseSchema.parse(result.value));
     }),

@@ -1,8 +1,8 @@
 # Database
 
 The schema persists identity, merchant membership, sandbox payments, payment status history,
-payment links, and checkout sessions. It does not contain a general ledger, external provider
-credentials, cryptocurrency transactions, or AI data.
+payment links, checkout sessions, payment-provider operations, and webhook processing records. It
+does not contain a general ledger, provider secrets, cryptocurrency transactions, or AI data.
 
 ## Schema
 
@@ -15,6 +15,9 @@ erDiagram
   PAYMENTS ||--o{ PAYMENT_EVENTS : records
   PAYMENT_LINKS ||--o{ CHECKOUT_SESSIONS : initiates
   PAYMENTS ||--o| CHECKOUT_SESSIONS : freezes
+  CHECKOUT_SESSIONS ||--o| PAYMENT_PROVIDER_SESSIONS : coordinates
+  PAYMENTS ||--o| PAYMENT_PROVIDER_SESSIONS : correlates
+  CHECKOUT_SESSIONS ||--o| SIMULATOR_CHECKOUT_STATES : simulates
   USERS {
     uuid id PK
     text email UK
@@ -48,12 +51,45 @@ erDiagram
     text reference UK
     bigint amount_minor
     bigint fee_minor
+    payment_fee_status fee_status
     text currency
     payment_status status
     payment_method payment_method
     text provider
     timestamptz created_at
     timestamptz succeeded_at
+  }
+  PAYMENT_PROVIDER_SESSIONS {
+    uuid id PK
+    uuid checkout_session_id FK
+    uuid payment_id FK
+    uuid merchant_id FK
+    text provider
+    text provider_idempotency_key
+    provider_operation_status status
+    text provider_session_id
+    text provider_payment_intent_id
+  }
+  SIMULATOR_CHECKOUT_STATES {
+    text provider_session_id PK
+    uuid checkout_session_id FK
+    uuid payment_id
+    uuid merchant_id
+    bigint amount_minor
+    text checkout_state
+    text payment_state
+    bigint fee_minor
+    boolean fee_known
+  }
+  WEBHOOK_EVENTS {
+    uuid id PK
+    text provider
+    text provider_event_id
+    text event_type
+    webhook_processing_outcome outcome
+    bigint attempt_count
+    timestamptz received_at
+    timestamptz processed_at
   }
   PAYMENT_EVENTS {
     uuid id PK

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   bigint,
   foreignKey,
@@ -31,6 +32,26 @@ export const paymentMethod = pgEnum("payment_method", [
 export const paymentEventType = pgEnum("payment_event_type", ["created", "status_changed"]);
 export const paymentLinkStatus = pgEnum("payment_link_status", ["active", "deactivated"]);
 export const checkoutSessionStatus = pgEnum("checkout_session_status", ["pending", "expired"]);
+export const paymentFeeStatus = pgEnum("payment_fee_status", [
+  "known",
+  "pending",
+  "not_applicable",
+]);
+export const providerOperationStatus = pgEnum("provider_operation_status", [
+  "creating",
+  "created",
+  "failed",
+  "indeterminate",
+  "reconciliation_required",
+  "expired",
+]);
+export const webhookProcessingOutcome = pgEnum("webhook_processing_outcome", [
+  "received",
+  "processed",
+  "ignored",
+  "quarantined",
+  "retryable_failure",
+]);
 
 export const users = pgTable(
   "users",
@@ -105,6 +126,7 @@ export const payments = pgTable(
     feeMinor: bigint("fee_minor", { mode: "bigint" })
       .notNull()
       .default(sql`0`),
+    feeStatus: paymentFeeStatus("fee_status").notNull().default("known"),
     currency: text("currency").notNull(),
     status: paymentStatus("status").notNull().default("pending"),
     paymentMethod: paymentMethod("payment_method").notNull(),
@@ -127,6 +149,10 @@ export const payments = pgTable(
     check("payments_amount_positive", sql`${table.amountMinor} > 0`),
     check("payments_fee_nonnegative", sql`${table.feeMinor} >= 0`),
     check("payments_fee_not_above_amount", sql`${table.feeMinor} <= ${table.amountMinor}`),
+    check(
+      "payments_fee_status_consistent",
+      sql`${table.feeStatus} <> 'pending' or ${table.feeMinor} = 0`,
+    ),
     check("payments_currency_valid", sql`${table.currency} ~ '^[A-Z]{3}$'`),
     check("payments_provider_valid", sql`${table.provider} ~ '^[a-z][a-z0-9_]{1,31}$'`),
     check(
@@ -302,5 +328,153 @@ export const checkoutSessions = pgTable(
       table.id,
     ),
     index("checkout_sessions_merchant_created_idx").on(table.merchantId, table.createdAt),
+    uniqueIndex("checkout_sessions_id_payment_merchant_unique").on(
+      table.id,
+      table.paymentId,
+      table.merchantId,
+    ),
+  ],
+);
+
+export const paymentProviderSessions = pgTable(
+  "payment_provider_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    checkoutSessionId: uuid("checkout_session_id").notNull(),
+    paymentId: uuid("payment_id").notNull(),
+    merchantId: uuid("merchant_id").notNull(),
+    provider: text("provider").notNull(),
+    providerIdempotencyKey: text("provider_idempotency_key").notNull(),
+    requestFingerprint: text("request_fingerprint").notNull(),
+    status: providerOperationStatus("status").notNull().default("creating"),
+    providerSessionId: text("provider_session_id"),
+    providerPaymentIntentId: text("provider_payment_intent_id"),
+    checkoutUrl: text("checkout_url"),
+    providerExpiresAt: timestamp("provider_expires_at", { withTimezone: true }),
+    firstAttemptAt: timestamp("first_attempt_at", { withTimezone: true }),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("payment_provider_sessions_checkout_unique").on(table.checkoutSessionId),
+    uniqueIndex("payment_provider_sessions_payment_unique").on(table.paymentId),
+    uniqueIndex("payment_provider_sessions_idempotency_unique").on(
+      table.provider,
+      table.providerIdempotencyKey,
+    ),
+    uniqueIndex("payment_provider_sessions_provider_session_unique").on(
+      table.provider,
+      table.providerSessionId,
+    ),
+    uniqueIndex("payment_provider_sessions_payment_intent_unique").on(
+      table.provider,
+      table.providerPaymentIntentId,
+    ),
+    foreignKey({
+      columns: [table.checkoutSessionId, table.paymentId, table.merchantId],
+      foreignColumns: [
+        checkoutSessions.id,
+        checkoutSessions.paymentId,
+        checkoutSessions.merchantId,
+      ],
+      name: "payment_provider_sessions_checkout_payment_merchant_fk",
+    }).onDelete("restrict"),
+    check(
+      "payment_provider_sessions_provider_valid",
+      sql`${table.provider} ~ '^[a-z][a-z0-9_]{1,31}$'`,
+    ),
+    check(
+      "payment_provider_sessions_idempotency_valid",
+      sql`length(${table.providerIdempotencyKey}) between 16 and 255`,
+    ),
+    check(
+      "payment_provider_sessions_fingerprint_valid",
+      sql`${table.requestFingerprint} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "payment_provider_sessions_created_shape",
+      sql`${table.status} <> 'created' or (${table.providerSessionId} is not null and ${table.checkoutUrl} is not null and ${table.providerExpiresAt} is not null)`,
+    ),
+    index("payment_provider_sessions_merchant_created_idx").on(table.merchantId, table.createdAt),
+    index("payment_provider_sessions_status_updated_idx").on(table.status, table.updatedAt),
+  ],
+);
+
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    provider: text("provider").notNull(),
+    providerEventId: text("provider_event_id").notNull(),
+    eventType: text("event_type").notNull(),
+    providerObjectId: text("provider_object_id"),
+    outcome: webhookProcessingOutcome("outcome").notNull().default("received"),
+    diagnosticCode: text("diagnostic_code"),
+    attemptCount: bigint("attempt_count", { mode: "number" }).notNull().default(1),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("webhook_events_provider_event_unique").on(table.provider, table.providerEventId),
+    check("webhook_events_provider_valid", sql`${table.provider} ~ '^[a-z][a-z0-9_]{1,31}$'`),
+    check("webhook_events_event_id_valid", sql`length(${table.providerEventId}) between 3 and 255`),
+    check("webhook_events_type_valid", sql`length(${table.eventType}) between 3 and 255`),
+    check("webhook_events_attempt_positive", sql`${table.attemptCount} > 0`),
+    check(
+      "webhook_events_diagnostic_bounded",
+      sql`${table.diagnosticCode} is null or length(${table.diagnosticCode}) between 1 and 80`,
+    ),
+    check(
+      "webhook_events_processed_consistent",
+      sql`(${table.outcome} in ('processed', 'ignored', 'quarantined') and ${table.processedAt} is not null) or (${table.outcome} in ('received', 'retryable_failure') and ${table.processedAt} is null)`,
+    ),
+    index("webhook_events_outcome_last_attempt_idx").on(table.outcome, table.lastAttemptAt),
+  ],
+);
+
+export const simulatorCheckoutStates = pgTable(
+  "simulator_checkout_states",
+  {
+    providerSessionId: text("provider_session_id").primaryKey(),
+    checkoutSessionId: uuid("checkout_session_id")
+      .notNull()
+      .references(() => checkoutSessions.id, { onDelete: "restrict" }),
+    paymentId: uuid("payment_id").notNull(),
+    merchantId: uuid("merchant_id").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    currency: text("currency").notNull(),
+    checkoutState: text("checkout_state").notNull(),
+    paymentState: text("payment_state").notNull(),
+    paymentIntentId: text("payment_intent_id"),
+    feeMinor: bigint("fee_minor", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    feeKnown: boolean("fee_known").notNull().default(false),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("simulator_checkout_states_checkout_unique").on(table.checkoutSessionId),
+    uniqueIndex("simulator_checkout_states_payment_unique").on(table.paymentId),
+    check(
+      "simulator_checkout_states_session_id",
+      sql`${table.providerSessionId} ~ '^cs_sim_[A-Za-z0-9_-]+$'`,
+    ),
+    check("simulator_checkout_states_amount_positive", sql`${table.amountMinor} > 0`),
+    check("simulator_checkout_states_fee_nonnegative", sql`${table.feeMinor} >= 0`),
+    check("simulator_checkout_states_currency_usd", sql`${table.currency} = 'USD'`),
+    check(
+      "simulator_checkout_states_checkout_state",
+      sql`${table.checkoutState} in ('open', 'complete', 'expired')`,
+    ),
+    check(
+      "simulator_checkout_states_payment_state",
+      sql`${table.paymentState} in ('unpaid', 'paid', 'no_payment_required')`,
+    ),
+    index("simulator_checkout_states_merchant_idx").on(table.merchantId, table.createdAt),
   ],
 );
