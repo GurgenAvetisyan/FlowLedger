@@ -103,8 +103,10 @@ pnpm --filter @flowledger/contracts test:forge
 ```
 
 `scripts/install-deps.mjs` clones each dependency at the locked commit (not floating branches).
-Docker Compose and GitHub Actions use the same Foundry image digest and lockfile. API images expect
-prebuilt `packages/contracts/out` artifacts (Compose mounts them read-only for development).
+Contract libraries under `packages/contracts/lib/` are generated locally and must not be committed
+as Git submodules or nested repositories. Docker Compose and GitHub Actions use the same Foundry
+image digest and lockfile, then run `pnpm deps` before `forge build` / `forge test`. API images
+expect prebuilt `packages/contracts/out` artifacts (Compose mounts them read-only for development).
 
 ## Credential-free startup
 

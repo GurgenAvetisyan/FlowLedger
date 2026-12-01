@@ -9,3 +9,9 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 .vite/
+
+# Foundry third-party libs are installed from packages/contracts/deps.lock.json
+packages/contracts/lib/
+packages/contracts/cache/
+packages/contracts/out/
+packages/contracts/broadcast/
