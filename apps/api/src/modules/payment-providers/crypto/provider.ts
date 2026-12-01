@@ -23,7 +23,7 @@ import {
 import { usdMinorToTokenAtomic } from "./money.js";
 import {
   assertLocalChain,
-  assertTrustedToken,
+  assertTrustedDeployment,
   createCryptoProvider,
   normalizeAddress,
   type CryptoRpcConfig,
@@ -54,10 +54,16 @@ export class CryptoPaymentProvider implements CheckoutProvider {
     const rpc = createCryptoProvider(this.config);
     try {
       await assertLocalChain(rpc, this.config.chainId);
-      await assertTrustedToken(rpc, this.config.tokenAddress);
     } catch (error) {
       throw new AmbiguousProviderError(
         error instanceof Error ? error.message : "Local blockchain unavailable",
+      );
+    }
+    try {
+      await assertTrustedDeployment(rpc, this.config.tokenAddress, this.config.chainInstanceId);
+    } catch (error) {
+      throw new DefiniteProviderError(
+        error instanceof Error ? error.message : "Local crypto deployment identity mismatch",
       );
     }
 
@@ -139,6 +145,13 @@ export class CryptoPaymentProvider implements CheckoutProvider {
 
     const rpc = createCryptoProvider(this.config);
     await assertLocalChain(rpc, this.config.chainId);
+    try {
+      await assertTrustedDeployment(rpc, this.config.tokenAddress, this.config.chainInstanceId);
+    } catch (error) {
+      throw new DefiniteProviderError(
+        error instanceof Error ? error.message : "Local crypto deployment identity mismatch",
+      );
+    }
 
     const now = new Date();
 

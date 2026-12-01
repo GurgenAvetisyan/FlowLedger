@@ -31,7 +31,8 @@ Native chain gas is not converted into USD processing fees; crypto payments use
 ## Architecture
 
 - Unique receiving address per checkout (correlation key).
-- Trusted token contract and chain-instance id (`flchain_*` derived from local genesis hash).
+- Trusted token contract and chain-instance id (`flchain_*` derived from the token’s immutable
+  on-chain `deploymentIdentity`).
 - Public checkout capability tokens and provider session ids (`cs_crypto_…`) from secure random
   bytes.
 - Authoritative confirmation via ethers.js receipt + ERC-20 `Transfer` log validation.
@@ -44,7 +45,7 @@ Native chain gas is not converted into USD processing fees; crypto payments use
 A transfer qualifies only when all of the following hold:
 
 - Chain ID is the allowlisted local Anvil id `31337`.
-- Intent `chain_instance_id` matches the configured genesis-derived instance.
+- Intent `chain_instance_id` matches the configured on-chain deployment identity.
 - Token contract matches the registered trusted mUSDC deployment.
 - Recipient matches the intent receiving address.
 - Amount equals the exact expected atomic quantity (no underpay, overpay, or partial aggregation).
@@ -69,14 +70,35 @@ not mainnet finality, and FlowLedger does not claim production reorganization sa
 
 ## Chain identity and reset safety
 
-Ordinary Anvil restarts that preserve the same genesis keep the same `flchain_*` identity and may
-reuse a registered deployment. Missing deployment registration fails closed. Incompatible instance
-or token configuration cannot confirm historical intents from another chain instance.
+Each controlled Mock USDC deployment embeds a cryptographically random immutable
+`deploymentIdentity`. Application `flchain_*` ids are derived from that on-chain value, not from
+genesis hashes, RPC URLs, process ids, or wall-clock timestamps. Independently initialized Anvil
+instances therefore receive distinct identities even when chain id and genesis configuration are
+identical (as commonly happens in CI).
+
+Ordinary Anvil or API/worker restarts that preserve blockchain state keep the same on-chain
+identity and may reuse the registered deployment after verifying the live contract. Missing or
+incompatible identity evidence fails closed. Incompatible instance or token configuration cannot
+confirm historical intents from another chain instance.
 
 Destructive local resets must use an isolated Anvil instance (Compose service `anvil-isolated` or
-CI port `18545`). Resetting an isolated chain cannot silently confirm payments bound to a different
-instance. Do not reset the durable development Anvil volume casually; redeploy and update
-`CRYPTO_CHAIN_INSTANCE_ID` / `CRYPTO_TOKEN_ADDRESS` after an intentional destructive reset.
+CI port `18545`). Resetting a chain removes the contract and therefore its identity evidence, so
+historical intents for that instance cannot be confirmed against the reset state. Do not reset the
+durable development Anvil volume casually; redeploy and update `CRYPTO_CHAIN_INSTANCE_ID` /
+`CRYPTO_TOKEN_ADDRESS` after an intentional destructive reset.
+
+Exact cloned blockchain state cannot necessarily be distinguished from its original using on-chain
+evidence alone. Identity uniqueness assumes controlled deployments rather than verbatim state
+copies.
+
+### Historical compatibility
+
+Rows created under the previous genesis-hash identity scheme remain stored with their original
+`chain_instance_id` values for investigation and reporting. FlowLedger does not fabricate on-chain
+identity evidence for those historical deployments. After upgrading contracts, run
+`pnpm --filter @flowledger/api crypto:deploy`, export the new identity and token address, and treat
+pre-upgrade crypto intents as historically identifiable but not re-confirmable against a new
+deployment.
 
 ## Demo signer restrictions
 

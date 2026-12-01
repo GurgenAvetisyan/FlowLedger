@@ -8,7 +8,7 @@ import {
 import { ANVIL_DEV_ADDRESS, MOCK_USDC_ABI } from "./constants.js";
 import {
   assertLocalChain,
-  assertTrustedToken,
+  assertTrustedDeployment,
   createCryptoProvider,
   createDemoWallet,
   normalizeAddress,
@@ -85,7 +85,7 @@ export class CryptoDemoSubmitter {
 
     const rpc = createCryptoProvider(this.config);
     await assertLocalChain(rpc, this.config.chainId);
-    await assertTrustedToken(rpc, this.config.tokenAddress);
+    await assertTrustedDeployment(rpc, this.config.tokenAddress, this.config.chainInstanceId);
     const wallet = createDemoWallet(rpc, this.config.demoPrivateKey);
     if (normalizeAddress(wallet.address) !== normalizeAddress(ANVIL_DEV_ADDRESS)) {
       return { outcome: "rejected", reason: "unauthorized_demo_signer" };

@@ -1,5 +1,6 @@
 import { Contract, JsonRpcProvider, Wallet, getAddress, isAddress } from "ethers";
 import { ANVIL_DEV_PRIVATE_KEY, LOCAL_CRYPTO_CHAIN_ID, MOCK_USDC_ABI } from "./constants.js";
+import { chainInstanceIdFromDeploymentIdentity } from "./identity.js";
 
 export interface CryptoRpcConfig {
   rpcUrl: string;
@@ -67,6 +68,37 @@ export async function assertTrustedToken(
   if (String(symbol) !== "mUSDC") {
     throw new Error("Trusted token symbol mismatch");
   }
+}
+
+/** Read the immutable on-chain deployment identity and map it to `flchain_*`. */
+export async function readOnChainChainInstanceId(
+  provider: JsonRpcProvider,
+  tokenAddress: string,
+): Promise<string> {
+  const token = await loadTokenContract(provider, tokenAddress);
+  const identityFn = token.deploymentIdentity?.bind(token);
+  if (!identityFn) {
+    throw new Error("Trusted token missing deployment identity");
+  }
+  const raw = await withTimeout(Promise.resolve(identityFn()), 5_000, "token.deploymentIdentity");
+  return chainInstanceIdFromDeploymentIdentity(String(raw));
+}
+
+/**
+ * Verify metadata and that the on-chain immutable identity matches the configured instance.
+ * Missing or incompatible identity evidence fails closed.
+ */
+export async function assertTrustedDeployment(
+  provider: JsonRpcProvider,
+  tokenAddress: string,
+  expectedChainInstanceId: string,
+): Promise<string> {
+  await assertTrustedToken(provider, tokenAddress);
+  const onChainInstanceId = await readOnChainChainInstanceId(provider, tokenAddress);
+  if (onChainInstanceId !== expectedChainInstanceId) {
+    throw new Error("On-chain deployment identity does not match configured chain instance");
+  }
+  return onChainInstanceId;
 }
 
 export function createDemoWallet(provider: JsonRpcProvider, privateKey = ANVIL_DEV_PRIVATE_KEY) {

@@ -183,7 +183,7 @@ pending-fee synchronization. Recoverable provider operations continue to use
 
 Optional local crypto persistence (migration `0006_local_crypto_payments`) adds:
 
-- `crypto_chain_deployments` — chain instance identity and trusted mUSDC address
+- `crypto_chain_deployments` — on-chain deployment identity (`flchain_*`) and trusted mUSDC address
 - `crypto_payment_intents` — unique receiving address and exact token atomic amount per checkout
 - `crypto_transfer_evidence` — unique `(chain_instance_id, tx_hash, log_index)` transfer evidence
 - `crypto_submission_intents` — durable demo-funding submission idempotency

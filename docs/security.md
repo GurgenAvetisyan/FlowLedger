@@ -33,7 +33,7 @@ from Redis payloads and log redaction remains in force. The Compose session secr
 password are development values only. Production would require externally managed random secrets,
 encrypted transport, restricted network policy, backups, and a tested response process.
 
-Optional local crypto mode adds Anvil RPC, genesis-bound chain-instance isolation, trusted token
+Optional local crypto mode adds Anvil RPC, on-chain deployment-identity isolation, trusted token
 allowlisting, and a narrowly scoped demo signer that may use only the well-known Anvil account #0
 key on allowlisted local hosts. Ambiguous broadcast outcomes are persisted and are not blindly
 rebroadcast. Foundry/Anvil containers are development-only trust boundaries and are excluded from

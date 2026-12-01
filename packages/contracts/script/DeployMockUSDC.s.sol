@@ -10,9 +10,10 @@ contract DeployMockUSDC is Script {
     function run() external returns (MockUSDC token) {
         uint256 deployerKey = vm.envUint("CRYPTO_DEPLOYER_PRIVATE_KEY");
         address deployer = vm.addr(deployerKey);
+        bytes32 deploymentIdentity = vm.envBytes32("CRYPTO_DEPLOYMENT_IDENTITY");
 
         vm.startBroadcast(deployerKey);
-        token = new MockUSDC(deployer, INITIAL_SUPPLY);
+        token = new MockUSDC(deployer, INITIAL_SUPPLY, deploymentIdentity);
         vm.stopBroadcast();
     }
 }

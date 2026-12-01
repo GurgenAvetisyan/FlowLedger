@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, toBeHex } from "ethers";
 import { and, eq } from "drizzle-orm";
@@ -16,12 +16,14 @@ import {
   LOCAL_CRYPTO_CHAIN_ID,
   MOCK_USDC_ABI,
 } from "../modules/payment-providers/crypto/constants.js";
+import { createDeploymentIdentityBytes } from "../modules/payment-providers/crypto/identity.js";
 import { usdMinorToTokenAtomic } from "../modules/payment-providers/crypto/money.js";
 import { CryptoPaymentProvider } from "../modules/payment-providers/crypto/provider.js";
 import {
   assertLocalChain,
-  assertTrustedToken,
+  assertTrustedDeployment,
   normalizeAddress,
+  readOnChainChainInstanceId,
   type CryptoRpcConfig,
 } from "../modules/payment-providers/crypto/rpc.js";
 import { CryptoDemoSubmitter } from "../modules/payment-providers/crypto/submit.js";
@@ -68,12 +70,36 @@ async function loadArtifact(): Promise<{ abi: unknown; bytecode: string }> {
   return { abi: artifact.abi, bytecode };
 }
 
-function chainInstanceFromGenesis(genesisHash: string): string {
-  return `flchain_${createHash("sha256").update(genesisHash).digest("hex").slice(0, 24)}`;
-}
-
 async function mineBlocks(rpc: JsonRpcProvider, count: number): Promise<void> {
   await rpc.send("anvil_mine", [toBeHex(count)]);
+}
+
+async function deployMockUsdc(
+  signer: Wallet,
+  artifact: { abi: unknown; bytecode: string },
+): Promise<{
+  tokenAddress: string;
+  chainInstanceId: string;
+  deploymentTxHash: string | null;
+  contract: Contract;
+}> {
+  const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
+  const deploymentIdentity = createDeploymentIdentityBytes();
+  const contract = await factory.deploy(signer.address, 1_000_000_000_000n, deploymentIdentity);
+  await contract.waitForDeployment();
+  const tokenAddress = normalizeAddress(await contract.getAddress());
+  const provider = signer.provider;
+  if (!(provider instanceof JsonRpcProvider)) {
+    throw new Error("deployMockUsdc requires a JsonRpcProvider signer");
+  }
+  const chainInstanceId = await readOnChainChainInstanceId(provider, tokenAddress);
+  await assertTrustedDeployment(provider, tokenAddress, chainInstanceId);
+  return {
+    tokenAddress,
+    chainInstanceId,
+    deploymentTxHash: contract.deploymentTransaction()?.hash ?? null,
+    contract: new Contract(tokenAddress, MOCK_USDC_ABI, provider),
+  };
 }
 
 async function waitForStatus(
@@ -215,9 +241,6 @@ describe("local crypto checkout real infrastructure", () => {
   beforeAll(async () => {
     rpc = new JsonRpcProvider(rpcUrl, Number(LOCAL_CRYPTO_CHAIN_ID), { staticNetwork: true });
     await assertLocalChain(rpc, LOCAL_CRYPTO_CHAIN_ID);
-    const genesis = await rpc.getBlock(0);
-    if (!genesis?.hash) throw new Error("missing genesis");
-    chainInstanceId = chainInstanceFromGenesis(genesis.hash);
 
     await pool.query("drop schema if exists public cascade; create schema public");
     const migrationsDirectory = new URL("../../drizzle/", import.meta.url);
@@ -231,19 +254,17 @@ describe("local crypto checkout real infrastructure", () => {
 
     funder = new Wallet(ANVIL_DEV_PRIVATE_KEY, rpc);
     const artifact = await loadArtifact();
-    const factory = new ContractFactory(artifact.abi, artifact.bytecode, funder);
-    const contract = await factory.deploy(funder.address, 1_000_000_000_000n);
-    await contract.waitForDeployment();
-    tokenAddress = normalizeAddress(await contract.getAddress());
-    await assertTrustedToken(rpc, tokenAddress);
-    token = new Contract(tokenAddress, MOCK_USDC_ABI, rpc);
+    const primaryDeploy = await deployMockUsdc(funder, artifact);
+    tokenAddress = primaryDeploy.tokenAddress;
+    chainInstanceId = primaryDeploy.chainInstanceId;
+    token = primaryDeploy.contract;
 
     await database.insert(schema.cryptoChainDeployments).values({
       chainId: LOCAL_CRYPTO_CHAIN_ID,
       chainInstanceId,
       tokenAddress,
       deployerAddress: normalizeAddress(funder.address),
-      deploymentTxHash: contract.deploymentTransaction()?.hash ?? null,
+      deploymentTxHash: primaryDeploy.deploymentTxHash,
     });
 
     cryptoConfig = {
@@ -266,31 +287,21 @@ describe("local crypto checkout real infrastructure", () => {
       staticNetwork: true,
     });
     await assertLocalChain(isolatedRpc, LOCAL_CRYPTO_CHAIN_ID);
-    const isolatedGenesis = await isolatedRpc.getBlock(0);
-    if (!isolatedGenesis?.hash) throw new Error("missing isolated genesis");
-    const isolatedChainInstanceId = chainInstanceFromGenesis(isolatedGenesis.hash);
     const isolatedWallet = new Wallet(ANVIL_DEV_PRIVATE_KEY, isolatedRpc);
-    const isolatedFactory = new ContractFactory(artifact.abi, artifact.bytecode, isolatedWallet);
-    const isolatedDeployed = await isolatedFactory.deploy(
-      isolatedWallet.address,
-      1_000_000_000_000n,
-    );
-    await isolatedDeployed.waitForDeployment();
-    const isolatedTokenAddress = normalizeAddress(await isolatedDeployed.getAddress());
-    await assertTrustedToken(isolatedRpc, isolatedTokenAddress);
+    const isolatedDeploy = await deployMockUsdc(isolatedWallet, artifact);
     await database.insert(schema.cryptoChainDeployments).values({
       chainId: LOCAL_CRYPTO_CHAIN_ID,
-      chainInstanceId: isolatedChainInstanceId,
-      tokenAddress: isolatedTokenAddress,
+      chainInstanceId: isolatedDeploy.chainInstanceId,
+      tokenAddress: isolatedDeploy.tokenAddress,
       deployerAddress: normalizeAddress(isolatedWallet.address),
-      deploymentTxHash: isolatedDeployed.deploymentTransaction()?.hash ?? null,
+      deploymentTxHash: isolatedDeploy.deploymentTxHash,
     });
     isolatedConfig = {
       rpcUrl: isolatedRpcUrl,
       chainId: LOCAL_CRYPTO_CHAIN_ID,
       requestTimeoutMs: 8_000,
-      tokenAddress: isolatedTokenAddress,
-      chainInstanceId: isolatedChainInstanceId,
+      tokenAddress: isolatedDeploy.tokenAddress,
+      chainInstanceId: isolatedDeploy.chainInstanceId,
       requiredConfirmations: 3,
       demoFundingEnabled: true,
       demoPrivateKey: ANVIL_DEV_PRIVATE_KEY,
@@ -375,10 +386,8 @@ describe("local crypto checkout real infrastructure", () => {
   it("rejects wrong ERC-20 token contract transfers", async () => {
     const ctx = await createCheckout(1300n);
     const artifact = await loadArtifact();
-    const factory = new ContractFactory(artifact.abi, artifact.bytecode, funder);
-    const other = await factory.deploy(funder.address, 1_000_000_000_000n);
-    await other.waitForDeployment();
-    const otherAddress = normalizeAddress(await other.getAddress());
+    const otherDeploy = await deployMockUsdc(funder, artifact);
+    const otherAddress = otherDeploy.tokenAddress;
     const otherToken = new Contract(otherAddress, MOCK_USDC_ABI, funder);
     const tx = await otherToken.transfer!(
       ctx.intent.receivingAddress,
@@ -819,42 +828,166 @@ describe("local crypto checkout real infrastructure", () => {
     await expect(assertLocalChain(wrongChain, 1n)).rejects.toThrow(/local Anvil chain ID/i);
   }, 15_000);
 
-  it("verifies genesis-derived identity changes on isolated reset blockchain", async () => {
-    const genesisA = await isolatedRpc.getBlock(0);
-    if (!genesisA?.hash) throw new Error("missing isolated genesis");
+  it("registers distinct identities for same-genesis independent deployments", async () => {
+    const primaryGenesis = await rpc.getBlock(0);
+    const isolatedGenesis = await isolatedRpc.getBlock(0);
+    if (!primaryGenesis?.hash || !isolatedGenesis?.hash) {
+      throw new Error("missing genesis");
+    }
+
     expect(isolatedConfig.chainInstanceId).not.toBe(chainInstanceId);
-    expect(chainInstanceFromGenesis(genesisA.hash)).toBe(isolatedConfig.chainInstanceId);
+    expect(isolatedConfig.tokenAddress).not.toBe(tokenAddress);
+
+    // Explicit same-genesis case: two controlled deployments on one chain share genesis hash
+    // and chain id, yet must receive distinct application identities and register together.
+    const artifact = await loadArtifact();
+    const twin = await deployMockUsdc(funder, artifact);
+    expect(twin.chainInstanceId).not.toBe(chainInstanceId);
+    expect(twin.tokenAddress).not.toBe(tokenAddress);
+    await database.insert(schema.cryptoChainDeployments).values({
+      chainId: LOCAL_CRYPTO_CHAIN_ID,
+      chainInstanceId: twin.chainInstanceId,
+      tokenAddress: twin.tokenAddress,
+      deployerAddress: normalizeAddress(funder.address),
+      deploymentTxHash: twin.deploymentTxHash,
+    });
+
+    const deployments = await database.select().from(schema.cryptoChainDeployments);
+    expect(deployments.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(deployments.map((row) => row.chainInstanceId)).size).toBe(deployments.length);
+
+    const onChainPrimary = await readOnChainChainInstanceId(rpc, tokenAddress);
+    const onChainTwin = await readOnChainChainInstanceId(rpc, twin.tokenAddress);
+    const onChainIsolated = await readOnChainChainInstanceId(
+      isolatedRpc,
+      isolatedConfig.tokenAddress,
+    );
+    expect(onChainPrimary).toBe(chainInstanceId);
+    expect(onChainTwin).toBe(twin.chainInstanceId);
+    expect(onChainIsolated).toBe(isolatedConfig.chainInstanceId);
+    expect(onChainPrimary).not.toBe(onChainTwin);
+  }, 60_000);
+
+  it("preserves on-chain identity across ordinary process restart", async () => {
+    const restarted = new CryptoPaymentProvider(database, cryptoConfig, PUBLIC_APP_URL);
+    const restartedSubmitter = new CryptoDemoSubmitter(database, cryptoConfig);
+    const onChain = await readOnChainChainInstanceId(rpc, tokenAddress);
+    expect(onChain).toBe(chainInstanceId);
+
+    const ctx = await createCheckout(3050n, restarted);
+    expect(ctx.intent.chainInstanceId).toBe(chainInstanceId);
+    const submit = await restartedSubmitter.sendTestTokens({
+      providerSessionId: ctx.intent.providerSessionId,
+      checkoutToken: ctx.checkoutToken,
+      idempotencyKey: `restart-${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+    });
+    expect(submit.outcome === "submitted" || submit.outcome === "already_submitted").toBe(true);
+  }, 60_000);
+
+  it("fails closed after blockchain reset removes identity evidence", async () => {
+    const identityBefore = await readOnChainChainInstanceId(
+      isolatedRpc,
+      isolatedConfig.tokenAddress,
+    );
+    expect(identityBefore).toBe(isolatedConfig.chainInstanceId);
 
     const ctx = await createCheckout(3100n);
     expect(ctx.intent.chainInstanceId).toBe(chainInstanceId);
-
     await expect(
       isolatedProvider.retrieveCheckout(ctx.intent.providerSessionId),
     ).rejects.toBeInstanceOf(DefiniteProviderError);
 
-    // Same configuration continues to expose the same genesis-derived identity.
-    const genesisRestart = await isolatedRpc.getBlock(0);
-    expect(genesisRestart?.hash).toBe(genesisA.hash);
+    const isolatedCtx = await createCheckout(3110n, isolatedProvider);
+    expect(isolatedCtx.intent.chainInstanceId).toBe(isolatedConfig.chainInstanceId);
 
     // Destructive reset clears contract state on the isolated instance only.
     await isolatedRpc.send("anvil_reset", []);
-    const genesisAfterReset = await isolatedRpc.getBlock(0);
-    expect(genesisAfterReset?.hash).toBe(genesisA.hash);
     await expect(
-      isolatedProvider.retrieveCheckout(ctx.intent.providerSessionId),
+      readOnChainChainInstanceId(isolatedRpc, isolatedConfig.tokenAddress),
+    ).rejects.toThrow();
+    await expect(
+      isolatedProvider.retrieveCheckout(isolatedCtx.intent.providerSessionId),
     ).rejects.toBeInstanceOf(DefiniteProviderError);
+
     const [payment] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, isolatedCtx.checkout.paymentId))
+      .limit(1);
+    expect(payment?.status).not.toBe("succeeded");
+    expect(payment?.id).toBe(isolatedCtx.checkout.paymentId);
+
+    // Primary chain identity and historical payments remain intact.
+    expect(await readOnChainChainInstanceId(rpc, tokenAddress)).toBe(chainInstanceId);
+    const [primaryPayment] = await database
       .select()
       .from(schema.payments)
       .where(eq(schema.payments.id, ctx.checkout.paymentId))
       .limit(1);
-    expect(payment?.status).not.toBe("succeeded");
+    expect(primaryPayment?.status).not.toBe("succeeded");
   }, 120_000);
 
-  it("fails safely when trusted deployment registration is missing", async () => {
+  it("does not correlate payments across instances with reused token addresses or tx hashes", async () => {
+    const artifact = await loadArtifact();
+    // Re-deploy on isolated chain after prior reset so the suite has a live isolated token again.
+    const isolatedWallet = new Wallet(ANVIL_DEV_PRIVATE_KEY, isolatedRpc);
+    const redeploy = await deployMockUsdc(isolatedWallet, artifact);
+    await database.insert(schema.cryptoChainDeployments).values({
+      chainId: LOCAL_CRYPTO_CHAIN_ID,
+      chainInstanceId: redeploy.chainInstanceId,
+      tokenAddress: redeploy.tokenAddress,
+      deployerAddress: normalizeAddress(isolatedWallet.address),
+      deploymentTxHash: redeploy.deploymentTxHash,
+    });
+    isolatedConfig = {
+      ...isolatedConfig,
+      tokenAddress: redeploy.tokenAddress,
+      chainInstanceId: redeploy.chainInstanceId,
+    };
+    isolatedProvider = new CryptoPaymentProvider(database, isolatedConfig, PUBLIC_APP_URL);
+    const isolatedWebhooks = new ProviderWebhookService(database, isolatedProvider);
+    isolatedReconciliation = new ProviderReconciliationService(
+      database,
+      isolatedProvider,
+      isolatedWebhooks,
+    );
+
+    const primaryCtx = await createCheckout(3120n);
+    await transferTokens(primaryCtx.intent.receivingAddress, primaryCtx.intent.amountTokenAtomic);
+    await confirmPayment(primaryCtx.checkout.id, primaryCtx.checkout.paymentId);
+
+    const isolatedCtx = await createCheckout(3130n, isolatedProvider);
+    await transferTokens(
+      isolatedCtx.intent.receivingAddress,
+      isolatedCtx.intent.amountTokenAtomic,
+      {
+        rpcUrl: isolatedRpcUrl,
+        tokenAddress: isolatedConfig.tokenAddress,
+      },
+    );
+    await confirmPayment(isolatedCtx.checkout.id, isolatedCtx.checkout.paymentId, {
+      rpc: isolatedRpc,
+      reconcileService: isolatedReconciliation,
+    });
+
+    expect(primaryCtx.intent.chainInstanceId).not.toBe(isolatedCtx.intent.chainInstanceId);
+    const primaryEvidence = await database
+      .select()
+      .from(schema.cryptoTransferEvidence)
+      .where(eq(schema.cryptoTransferEvidence.paymentId, primaryCtx.checkout.paymentId));
+    const isolatedEvidence = await database
+      .select()
+      .from(schema.cryptoTransferEvidence)
+      .where(eq(schema.cryptoTransferEvidence.paymentId, isolatedCtx.checkout.paymentId));
+    expect(primaryEvidence[0]?.chainInstanceId).toBe(chainInstanceId);
+    expect(isolatedEvidence[0]?.chainInstanceId).toBe(isolatedConfig.chainInstanceId);
+    expect(primaryEvidence[0]?.chainInstanceId).not.toBe(isolatedEvidence[0]?.chainInstanceId);
+  }, 120_000);
+
+  it("fails safely when trusted deployment registration or identity evidence is missing", async () => {
     const orphanConfig = {
       ...cryptoConfig,
-      chainInstanceId: "flchain_missing_deployment_0001",
+      chainInstanceId: `flchain_${"ab".repeat(32)}`,
       tokenAddress,
     };
     const orphan = new CryptoPaymentProvider(database, orphanConfig, PUBLIC_APP_URL);
@@ -874,7 +1007,29 @@ describe("local crypto checkout real infrastructure", () => {
         randomUUID(),
       ),
     ).rejects.toBeInstanceOf(DefiniteProviderError);
-  }, 15_000);
+
+    const wrongIdentity = {
+      ...cryptoConfig,
+      chainInstanceId: `flchain_${"cd".repeat(32)}`,
+    };
+    const mismatched = new CryptoPaymentProvider(database, wrongIdentity, PUBLIC_APP_URL);
+    await expect(
+      mismatched.createCheckout(
+        {
+          checkoutSessionId: randomUUID(),
+          checkoutToken: randomUUID().replaceAll("-", ""),
+          paymentId: randomUUID(),
+          merchantId: randomUUID(),
+          title: "Wrong identity",
+          amountMinor: 100n,
+          currency: "USD",
+          customerEmail: null,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+        randomUUID(),
+      ),
+    ).rejects.toBeInstanceOf(DefiniteProviderError);
+  }, 30_000);
 
   it("keeps pending crypto payments out of dashboard revenue totals", async () => {
     const ctx = await createCheckout(3200n);

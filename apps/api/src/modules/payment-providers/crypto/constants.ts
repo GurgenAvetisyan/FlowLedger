@@ -22,5 +22,6 @@ export const MOCK_USDC_ABI = [
   "function balanceOf(address) view returns (uint256)",
   "function transfer(address to, uint256 amount) returns (bool)",
   "function mint(address to, uint256 amount)",
+  "function deploymentIdentity() view returns (bytes32)",
   "event Transfer(address indexed from, address indexed to, uint256 value)",
 ] as const;

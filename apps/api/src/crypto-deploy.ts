@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { createHash } from "node:crypto";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { ContractFactory, JsonRpcProvider, Wallet } from "ethers";
@@ -14,11 +13,13 @@ import {
   LOCAL_CRYPTO_TOKEN_NAME,
   LOCAL_CRYPTO_TOKEN_SYMBOL,
 } from "./modules/payment-providers/crypto/constants.js";
+import { createDeploymentIdentityBytes } from "./modules/payment-providers/crypto/identity.js";
 import type { InterfaceAbi } from "ethers";
 import {
   assertLocalChain,
-  assertTrustedToken,
+  assertTrustedDeployment,
   normalizeAddress,
+  readOnChainChainInstanceId,
   withTimeout,
 } from "./modules/payment-providers/crypto/rpc.js";
 import { createLogger, logSanitizedError } from "./logger.js";
@@ -34,6 +35,16 @@ interface Artifact {
   bytecode: { object: string } | string;
 }
 
+interface DeploymentPayload {
+  chainId: string;
+  chainInstanceId: string;
+  tokenAddress: string;
+  tokenSymbol: string;
+  tokenDecimals: number;
+  deployerAddress: string;
+  deploymentTxHash: string | null;
+}
+
 async function loadArtifact(): Promise<{ abi: InterfaceAbi; bytecode: string }> {
   const raw = JSON.parse(await readFile(MOCK_USDC_BYTECODE_PATH, "utf8")) as Artifact;
   const bytecode =
@@ -46,6 +57,38 @@ async function loadArtifact(): Promise<{ abi: InterfaceAbi; bytecode: string }> 
   }
   // Use the forge artifact ABI so the constructor is present for deployment.
   return { abi: raw.abi, bytecode };
+}
+
+async function readCachedTokenAddress(): Promise<string | null> {
+  try {
+    const raw = JSON.parse(await readFile(DEPLOYMENT_FILE, "utf8")) as {
+      tokenAddress?: string;
+    };
+    if (typeof raw.tokenAddress === "string" && raw.tokenAddress.startsWith("0x")) {
+      return normalizeAddress(raw.tokenAddress);
+    }
+  } catch {
+    // Absent or unreadable cache is non-fatal; controlled deploy continues.
+  }
+  return null;
+}
+
+async function writeDeployment(payload: DeploymentPayload): Promise<void> {
+  await mkdir(path.dirname(DEPLOYMENT_FILE), { recursive: true });
+  await writeFile(DEPLOYMENT_FILE, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+}
+
+function toPayload(row: typeof cryptoChainDeployments.$inferSelect): DeploymentPayload {
+  return {
+    chainId: row.chainId.toString(),
+    chainInstanceId: row.chainInstanceId,
+    tokenAddress: row.tokenAddress,
+    tokenSymbol: row.tokenSymbol,
+    tokenDecimals: row.tokenDecimals,
+    deployerAddress: row.deployerAddress,
+    deploymentTxHash: row.deploymentTxHash,
+  };
 }
 
 async function main(): Promise<void> {
@@ -67,10 +110,6 @@ async function main(): Promise<void> {
   });
   await assertLocalChain(provider, LOCAL_CRYPTO_CHAIN_ID);
 
-  const genesis = await withTimeout(provider.getBlock(0), 5_000, "genesis");
-  if (!genesis?.hash) throw new Error("Unable to read local genesis block hash");
-  const chainInstanceId = `flchain_${createHash("sha256").update(genesis.hash).digest("hex").slice(0, 24)}`;
-
   const database = createDatabase(config.DATABASE_URL, {
     connectionTimeoutMs: config.DB_CONNECTION_TIMEOUT_MS,
     queryTimeoutMs: config.DB_QUERY_TIMEOUT_MS,
@@ -78,26 +117,65 @@ async function main(): Promise<void> {
   });
 
   try {
-    const existing = await database.db
+    const candidateAddresses = new Set<string>();
+    if (process.env.CRYPTO_TOKEN_ADDRESS) {
+      candidateAddresses.add(normalizeAddress(process.env.CRYPTO_TOKEN_ADDRESS));
+    }
+    const cached = await readCachedTokenAddress();
+    if (cached) candidateAddresses.add(cached);
+
+    const registered = await database.db
       .select()
       .from(cryptoChainDeployments)
-      .where(eq(cryptoChainDeployments.chainInstanceId, chainInstanceId))
-      .limit(1);
-    if (existing[0]) {
-      await assertTrustedToken(provider, existing[0].tokenAddress);
-      const payload = {
-        chainId: existing[0].chainId.toString(),
-        chainInstanceId: existing[0].chainInstanceId,
-        tokenAddress: existing[0].tokenAddress,
-        tokenSymbol: existing[0].tokenSymbol,
-        tokenDecimals: existing[0].tokenDecimals,
-        deployerAddress: existing[0].deployerAddress,
-        deploymentTxHash: existing[0].deploymentTxHash,
-      };
-      await mkdir(path.dirname(DEPLOYMENT_FILE), { recursive: true });
-      await writeFile(DEPLOYMENT_FILE, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
-      return;
+      .where(eq(cryptoChainDeployments.chainId, LOCAL_CRYPTO_CHAIN_ID));
+    for (const row of registered) {
+      candidateAddresses.add(normalizeAddress(row.tokenAddress));
+    }
+
+    for (const tokenAddress of candidateAddresses) {
+      try {
+        const chainInstanceId = await readOnChainChainInstanceId(provider, tokenAddress);
+        await assertTrustedDeployment(provider, tokenAddress, chainInstanceId);
+        const existing = registered.find(
+          (row) =>
+            row.chainInstanceId === chainInstanceId &&
+            normalizeAddress(row.tokenAddress) === tokenAddress,
+        );
+        if (existing) {
+          // Ordinary restart: persisted chain state still exposes the same identity.
+          await writeDeployment(toPayload(existing));
+          return;
+        }
+
+        // On-chain identity is present but unregistered (for example after DB restore).
+        // Do not invent historical evidence for a different identity; register the live one.
+        const wallet = new Wallet(
+          process.env.CRYPTO_DEPLOYER_PRIVATE_KEY ?? ANVIL_DEV_PRIVATE_KEY,
+          provider,
+        );
+        const now = new Date();
+        const [row] = await database.db
+          .insert(cryptoChainDeployments)
+          .values({
+            chainId: LOCAL_CRYPTO_CHAIN_ID,
+            chainInstanceId,
+            tokenAddress,
+            tokenSymbol: LOCAL_CRYPTO_TOKEN_SYMBOL,
+            tokenDecimals: LOCAL_CRYPTO_TOKEN_DECIMALS,
+            tokenName: LOCAL_CRYPTO_TOKEN_NAME,
+            deployerAddress: normalizeAddress(wallet.address),
+            deploymentTxHash: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+        if (!row) throw new Error("Failed to persist crypto deployment");
+        logger.info({ chainInstanceId, tokenAddress }, "Registered existing local Mock USDC");
+        await writeDeployment(toPayload(row));
+        return;
+      } catch {
+        // Candidate missing, incompatible, or pre-identity contract — try the next address.
+      }
     }
 
     const artifact = await loadArtifact();
@@ -105,16 +183,19 @@ async function main(): Promise<void> {
       process.env.CRYPTO_DEPLOYER_PRIVATE_KEY ?? ANVIL_DEV_PRIVATE_KEY,
       provider,
     );
+    const deploymentIdentity = createDeploymentIdentityBytes();
     const factory = new ContractFactory(artifact.abi, artifact.bytecode, wallet);
     const initialSupply = 1_000_000_000_000n;
     const contract = await withTimeout(
-      factory.deploy(wallet.address, initialSupply),
+      factory.deploy(wallet.address, initialSupply, deploymentIdentity),
       20_000,
       "deploy",
     );
     await withTimeout(contract.waitForDeployment(), 20_000, "waitForDeployment");
     const tokenAddress = normalizeAddress(await contract.getAddress());
-    await assertTrustedToken(provider, tokenAddress);
+    // Read-back proves the immutable identity is present in blockchain state.
+    const chainInstanceId = await readOnChainChainInstanceId(provider, tokenAddress);
+    await assertTrustedDeployment(provider, tokenAddress, chainInstanceId);
     const deploymentTxHash = contract.deploymentTransaction()?.hash ?? null;
     const now = new Date();
     const [row] = await database.db
@@ -134,19 +215,8 @@ async function main(): Promise<void> {
       .returning();
     if (!row) throw new Error("Failed to persist crypto deployment");
 
-    const payload = {
-      chainId: row.chainId.toString(),
-      chainInstanceId: row.chainInstanceId,
-      tokenAddress: row.tokenAddress,
-      tokenSymbol: row.tokenSymbol,
-      tokenDecimals: row.tokenDecimals,
-      deployerAddress: row.deployerAddress,
-      deploymentTxHash: row.deploymentTxHash,
-    };
-    await mkdir(path.dirname(DEPLOYMENT_FILE), { recursive: true });
-    await writeFile(DEPLOYMENT_FILE, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
     logger.info({ chainInstanceId, tokenAddress }, "Deployed local Mock USDC");
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    await writeDeployment(toPayload(row));
   } finally {
     await database.close();
   }
