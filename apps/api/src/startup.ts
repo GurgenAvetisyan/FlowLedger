@@ -19,6 +19,11 @@ import {
   createNodeRedisKeyValueStore,
   SimulatorCoordinationStore,
 } from "./modules/payment-providers/simulator/coordination.js";
+import { ANVIL_DEV_PRIVATE_KEY } from "./modules/payment-providers/crypto/constants.js";
+import { CryptoPaymentProvider } from "./modules/payment-providers/crypto/provider.js";
+import { configureCryptoRoutes } from "./modules/payment-providers/crypto/routes.js";
+import { CryptoDemoSubmitter } from "./modules/payment-providers/crypto/submit.js";
+import { normalizeAddress, type CryptoRpcConfig } from "./modules/payment-providers/crypto/rpc.js";
 import { LocalPaymentSimulator } from "./modules/payment-providers/simulator/provider.js";
 import { StripeCheckoutProvider } from "./modules/payment-providers/stripe/provider.js";
 import { configureStripeWebhookRoute } from "./modules/payment-providers/stripe/webhook-route.js";
@@ -37,11 +42,28 @@ function simulatorWebhookSecret(config: AppConfig): string {
   );
 }
 
+export function cryptoRpcConfigFromEnv(config: AppConfig): CryptoRpcConfig {
+  return {
+    rpcUrl: config.CRYPTO_RPC_URL!,
+    chainId: config.CRYPTO_CHAIN_ID,
+    requestTimeoutMs: config.CRYPTO_RPC_TIMEOUT_MS,
+    tokenAddress: normalizeAddress(config.CRYPTO_TOKEN_ADDRESS!),
+    chainInstanceId: config.CRYPTO_CHAIN_INSTANCE_ID!,
+    requiredConfirmations: config.CRYPTO_REQUIRED_CONFIRMATIONS,
+    demoFundingEnabled: config.CRYPTO_DEMO_FUNDING_ENABLED,
+    demoPrivateKey: config.CRYPTO_DEMO_PRIVATE_KEY ?? ANVIL_DEV_PRIVATE_KEY,
+  };
+}
+
 export function createCheckoutProvider(
   config: AppConfig,
   database: ReturnType<typeof createDatabase>["db"],
   coordination?: SimulatorCoordinationStore,
-): { provider: CheckoutProvider; simulator?: LocalPaymentSimulator } {
+): {
+  provider: CheckoutProvider;
+  simulator?: LocalPaymentSimulator;
+  crypto?: CryptoPaymentProvider;
+} {
   if (config.PAYMENT_PROVIDER === "stripe") {
     return {
       provider: new StripeCheckoutProvider({
@@ -54,6 +76,11 @@ export function createCheckoutProvider(
         accountId: config.STRIPE_ACCOUNT_ID,
       }),
     };
+  }
+  if (config.PAYMENT_PROVIDER === "crypto") {
+    const cryptoConfig = cryptoRpcConfigFromEnv(config);
+    const crypto = new CryptoPaymentProvider(database, cryptoConfig, config.PUBLIC_APP_URL!);
+    return { provider: crypto, crypto };
   }
   const simulator = new LocalPaymentSimulator(database, {
     publicAppUrl: config.PUBLIC_APP_URL!,
@@ -89,11 +116,11 @@ export function createProductionRuntime(config: AppConfig) {
   const merchantRepository = new DrizzleMerchantRepository(database.db);
   const paymentRepository = new DrizzlePaymentRepository(database.db);
   const simulatorCoordination = createSimulatorCoordination(redis.client);
-  const { provider: checkoutProvider, simulator } = createCheckoutProvider(
-    config,
-    database.db,
-    simulatorCoordination,
-  );
+  const {
+    provider: checkoutProvider,
+    simulator,
+    crypto,
+  } = createCheckoutProvider(config, database.db, simulatorCoordination);
   const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db, checkoutProvider);
   const webhookService = new ProviderWebhookService(database.db, checkoutProvider);
   const sessionStore = new BoundedRedisSessionStore(
@@ -166,6 +193,16 @@ export function createProductionRuntime(config: AppConfig) {
         csrf,
         allowedOrigins,
       });
+      if (crypto) {
+        configureCryptoRoutes(router, {
+          database: database.db,
+          provider: crypto,
+          submitter: new CryptoDemoSubmitter(database.db, cryptoRpcConfigFromEnv(config)),
+          config: cryptoRpcConfigFromEnv(config),
+          checkoutRateLimiter,
+          allowedOrigins,
+        });
+      }
     },
   });
 

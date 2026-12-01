@@ -47,7 +47,7 @@ export function toPublicPaymentLink(
   link: LinkRow,
   merchant: Pick<MerchantRow, "name">,
   now: Date,
-  checkoutMode: "sandbox" | "stripe_test" | "local_simulator" = "local_simulator",
+  checkoutMode: "sandbox" | "stripe_test" | "local_simulator" | "local_crypto" = "local_simulator",
 ): PublicPaymentLink {
   return publicPaymentLinkSchema.parse({
     merchantName: merchant.name,
@@ -64,7 +64,7 @@ export function toPublicPaymentLink(
 export function toCheckoutInitiation(
   checkout: CheckoutRow,
   provider: {
-    mode: "sandbox" | "stripe_test" | "local_simulator";
+    mode: "sandbox" | "stripe_test" | "local_simulator" | "local_crypto";
     status:
       | "not_applicable"
       | "creating"

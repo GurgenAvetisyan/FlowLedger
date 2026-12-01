@@ -103,7 +103,7 @@ const envSchema = z
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
-    PAYMENT_PROVIDER: z.enum(["simulator", "stripe"]).default("simulator"),
+    PAYMENT_PROVIDER: z.enum(["simulator", "stripe", "crypto"]).default("simulator"),
     /** @deprecated Prefer PAYMENT_PROVIDER=stripe. Retained for compatibility. */
     STRIPE_ENABLED: booleanFlag(false),
     STRIPE_SECRET_KEY: optionalString(),
@@ -113,6 +113,14 @@ const envSchema = z
     STRIPE_NETWORK_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
     STRIPE_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(30).max(600).default(300),
     SIMULATOR_WEBHOOK_SECRET: optionalString(z.string().min(32)),
+    CRYPTO_RPC_URL: optionalString(urlWithProtocol(["http:", "https:"], "CRYPTO_RPC_URL")),
+    CRYPTO_CHAIN_ID: z.coerce.bigint().default(31337n),
+    CRYPTO_CHAIN_INSTANCE_ID: optionalString(z.string().regex(/^flchain_[A-Za-z0-9_-]{8,120}$/)),
+    CRYPTO_TOKEN_ADDRESS: optionalString(z.string().regex(/^0x[a-fA-F0-9]{40}$/)),
+    CRYPTO_REQUIRED_CONFIRMATIONS: z.coerce.number().int().min(1).max(64).default(3),
+    CRYPTO_RPC_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(30_000).default(8_000),
+    CRYPTO_DEMO_FUNDING_ENABLED: booleanFlag(false),
+    CRYPTO_DEMO_PRIVATE_KEY: optionalString(z.string().regex(/^0x[a-fA-F0-9]{64}$/)),
     JOB_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(2),
     JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(25),
     JOB_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
@@ -170,26 +178,98 @@ const envSchema = z
         message: "PUBLIC_APP_URL is required for checkout redirects",
       });
     }
-    if (config.PAYMENT_PROVIDER !== "stripe") return;
-    if (!config.STRIPE_SECRET_KEY) {
-      context.addIssue({
-        code: "custom",
-        path: ["STRIPE_SECRET_KEY"],
-        message: "STRIPE_SECRET_KEY is required when PAYMENT_PROVIDER=stripe",
-      });
-    } else if (!config.STRIPE_SECRET_KEY.startsWith("sk_test_")) {
-      context.addIssue({
-        code: "custom",
-        path: ["STRIPE_SECRET_KEY"],
-        message: "Only Stripe test-mode secret keys are accepted",
-      });
+    if (config.PAYMENT_PROVIDER === "stripe") {
+      if (!config.STRIPE_SECRET_KEY) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SECRET_KEY"],
+          message: "STRIPE_SECRET_KEY is required when PAYMENT_PROVIDER=stripe",
+        });
+      } else if (!config.STRIPE_SECRET_KEY.startsWith("sk_test_")) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SECRET_KEY"],
+          message: "Only Stripe test-mode secret keys are accepted",
+        });
+      }
+      if (!config.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_WEBHOOK_SECRET"],
+          message: "A Stripe webhook signing secret is required when PAYMENT_PROVIDER=stripe",
+        });
+      }
     }
-    if (!config.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) {
-      context.addIssue({
-        code: "custom",
-        path: ["STRIPE_WEBHOOK_SECRET"],
-        message: "A Stripe webhook signing secret is required when PAYMENT_PROVIDER=stripe",
-      });
+    if (config.PAYMENT_PROVIDER === "crypto") {
+      if (config.CRYPTO_CHAIN_ID !== 31337n) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_CHAIN_ID"],
+          message: "Only local chain ID 31337 is supported for crypto mode",
+        });
+      }
+      if (!config.CRYPTO_RPC_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_RPC_URL"],
+          message: "CRYPTO_RPC_URL is required when PAYMENT_PROVIDER=crypto",
+        });
+      } else {
+        try {
+          const host = new URL(config.CRYPTO_RPC_URL).hostname;
+          const allowed =
+            host === "anvil" ||
+            host === "localhost" ||
+            host === "127.0.0.1" ||
+            host.endsWith(".internal");
+          if (!allowed) {
+            context.addIssue({
+              code: "custom",
+              path: ["CRYPTO_RPC_URL"],
+              message: "CRYPTO_RPC_URL must target the local Anvil host allowlist",
+            });
+          }
+        } catch {
+          context.addIssue({
+            code: "custom",
+            path: ["CRYPTO_RPC_URL"],
+            message: "CRYPTO_RPC_URL must be a valid URL",
+          });
+        }
+      }
+      if (!config.CRYPTO_CHAIN_INSTANCE_ID) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_CHAIN_INSTANCE_ID"],
+          message: "CRYPTO_CHAIN_INSTANCE_ID is required when PAYMENT_PROVIDER=crypto",
+        });
+      }
+      if (!config.CRYPTO_TOKEN_ADDRESS) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_TOKEN_ADDRESS"],
+          message: "CRYPTO_TOKEN_ADDRESS is required when PAYMENT_PROVIDER=crypto",
+        });
+      }
+      if (config.CRYPTO_DEMO_FUNDING_ENABLED && !config.CRYPTO_DEMO_PRIVATE_KEY) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_DEMO_PRIVATE_KEY"],
+          message: "CRYPTO_DEMO_PRIVATE_KEY is required when demo funding is enabled",
+        });
+      }
+      if (
+        config.CRYPTO_DEMO_FUNDING_ENABLED &&
+        config.CRYPTO_DEMO_PRIVATE_KEY &&
+        config.CRYPTO_DEMO_PRIVATE_KEY.toLowerCase() !==
+          "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["CRYPTO_DEMO_PRIVATE_KEY"],
+          message: "Demo funding may only use the well-known local Anvil account #0 private key",
+        });
+      }
     }
   });
 

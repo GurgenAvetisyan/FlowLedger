@@ -1,7 +1,8 @@
 # Payment links and public checkout
 
 FlowLedger supports reusable, fixed-amount USD links for public checkout. By default, checkout
-redirects to the local payment simulator. With `PAYMENT_PROVIDER=stripe`, checkout redirects to
+redirects to the local payment simulator. With `PAYMENT_PROVIDER=crypto`, checkout redirects to
+the local Anvil crypto checkout. With `PAYMENT_PROVIDER=stripe`, checkout redirects to
 Stripe-hosted payment collection. FlowLedger does not collect payment credentials
 locally or infer success from browser activity.
 
@@ -26,7 +27,8 @@ contracts use decimal integer strings, and the creation form converts a decimal 
 Checkout initiation creates the internal payment and checkout session in one PostgreSQL
 transaction:
 
-1. A pending payment (`local_simulator` / `card`, or `stripe_test` / `card`).
+1. A pending payment (`local_simulator` / `card`, `local_crypto` / `crypto`, or `stripe_test` /
+   `card`).
 2. Its initial `created` payment event.
 3. A checkout session with a distinct opaque public token.
 4. A `payment_provider_sessions` row in `creating` before the active provider creates a session.
@@ -100,12 +102,13 @@ allowlisted origin, JSON content type, and synchronizer CSRF token.
 The merchant page provides search, status filtering, pagination, copy/open actions, role-aware
 creation, and deactivation confirmation. Narrow screens use cards without horizontal overflow.
 Public `/pay/:token` and `/checkout/:token/status` routes bypass dashboard authentication and use a
-dedicated responsive layout. They accurately explain local simulator or Stripe test-mode boundaries and
+dedicated responsive layout. They accurately explain local simulator, local crypto, or Stripe test-mode boundaries and
 never render a local card form.
 
 The browser generates one idempotency key for a logical checkout attempt and preserves it across
 network retries. Local simulator initiation redirects only to a same-origin
-`/simulator/checkout/cs_sim_…` URL. Stripe-enabled initiation redirects only to a validated
+`/simulator/checkout/cs_sim_…` URL. Local crypto initiation redirects only to a same-origin
+`/crypto/checkout/cs_crypto_…` URL. Stripe-enabled initiation redirects only to a validated
 `checkout.stripe.com` URL. Status polling is bounded and stops on terminal outcomes; redirects
 never invent success or failure.
 
@@ -120,5 +123,6 @@ never invent success or failure.
 Only fixed USD amounts are supported. Variable pricing, quantities, discounts, subscriptions,
 recurring billing, refunds, settlements, and local payment-credential collection are not
 implemented. No browser redirect can invent success; only signed simulator or Stripe webhook
-verification (or explicit reconciliation) may authoritatively advance status. See
-[payment-simulator.md](payment-simulator.md) and [stripe.md](stripe.md).
+verification, confirmed local crypto transfer evidence, or explicit reconciliation may
+authoritatively advance status. See [payment-simulator.md](payment-simulator.md),
+[crypto-payments.md](crypto-payments.md), and [stripe.md](stripe.md).

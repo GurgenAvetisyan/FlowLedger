@@ -219,3 +219,81 @@ export const simulatorApi = {
       },
     ),
 };
+
+const cryptoCheckoutSessionSchema = z
+  .object({
+    providerSessionId: z.string().regex(/^cs_crypto_[A-Za-z0-9_-]+$/),
+    checkoutToken: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
+    merchantName: z.string().min(1).max(120),
+    title: z.string().min(1).max(120),
+    description: z.string().max(500).nullable(),
+    amountUsdMinor: z.string().regex(/^[0-9]+$/),
+    amountTokenAtomic: z.string().regex(/^[0-9]+$/),
+    amountTokenDisplay: z.string().min(1),
+    currency: z.literal("USD"),
+    tokenSymbol: z.literal("mUSDC"),
+    tokenName: z.string().min(1),
+    tokenDecimals: z.literal(6),
+    tokenAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+    receivingAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+    networkName: z.string().min(1),
+    chainId: z.string().regex(/^[0-9]+$/),
+    chainInstanceId: z.string().min(1),
+    requiredConfirmations: z.number().int().positive(),
+    confirmationsObserved: z.number().int().nonnegative(),
+    confirmationState: z
+      .enum([
+        "observed",
+        "confirming",
+        "confirmed",
+        "orphaned",
+        "mismatched",
+        "investigation_required",
+      ])
+      .nullable(),
+    txHash: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{64}$/)
+      .nullable(),
+    paymentStatus: z.enum(["pending", "processing", "succeeded", "failed", "expired"]),
+    expiresAt: z.string().datetime({ offset: true }),
+    demoFundingEnabled: z.boolean(),
+    disclosure: z.string().min(1),
+  })
+  .strict();
+
+const cryptoSubmitResultSchema = z
+  .object({
+    outcome: z.enum(["submitted", "already_submitted"]),
+    txHash: z.string().regex(/^0x[a-fA-F0-9]{64}$/),
+    state: z.enum(["broadcast", "mined", "ambiguous"]),
+  })
+  .strict();
+
+export const cryptoCheckoutQueryKeys = {
+  session: (sessionId: string) => ["crypto-checkout", sessionId] as const,
+};
+
+export const cryptoCheckoutApi = {
+  session: (sessionId: string) =>
+    request(`/api/v1/public/crypto/checkout/${sessionId}`, cryptoCheckoutSessionSchema),
+  sendTestTokens: (sessionId: string, input: { checkoutToken: string; idempotencyKey: string }) =>
+    request(
+      `/api/v1/public/crypto/checkout/${sessionId}/send-test-tokens`,
+      cryptoSubmitResultSchema,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": input.idempotencyKey,
+        },
+        body: JSON.stringify({ checkoutToken: input.checkoutToken }),
+      },
+    ),
+  refresh: (sessionId: string) =>
+    request(`/api/v1/public/crypto/checkout/${sessionId}/refresh`, checkoutPublicStatusSchema, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+};

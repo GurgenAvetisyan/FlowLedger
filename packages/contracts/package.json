@@ -1,0 +1,13 @@
+{
+  "name": "@flowledger/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local demonstration ERC-20 contracts for FlowLedger crypto checkout",
+  "scripts": {
+    "deps": "node ./scripts/install-deps.mjs",
+    "build": "node ./scripts/install-deps.mjs && forge build",
+    "test:forge": "node ./scripts/install-deps.mjs && forge test -vv",
+    "fmt": "forge fmt",
+    "fmt:check": "forge fmt --check"
+  }
+}

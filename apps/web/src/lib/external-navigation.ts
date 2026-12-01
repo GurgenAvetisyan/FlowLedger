@@ -17,3 +17,15 @@ export function redirectToSimulatorCheckout(value: string): void {
   }
   window.location.assign(url.pathname);
 }
+
+export function redirectToCryptoCheckout(value: string): void {
+  const url = new URL(value, window.location.origin);
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.origin !== window.location.origin ||
+    !/^\/crypto\/checkout\/cs_crypto_[A-Za-z0-9_-]+$/u.test(url.pathname)
+  ) {
+    throw new Error("Unexpected crypto checkout redirect URL");
+  }
+  window.location.assign(url.pathname);
+}

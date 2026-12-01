@@ -8,9 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, Skeleton } from "@/components/ui/display";
 import { FieldError, Input, Label } from "@/components/ui/form";
 import { paymentLinkQueryKeys, paymentLinksApi } from "@/lib/api-client";
-import { redirectToSimulatorCheckout, redirectToStripeCheckout } from "@/lib/external-navigation";
+import {
+  redirectToCryptoCheckout,
+  redirectToSimulatorCheckout,
+  redirectToStripeCheckout,
+} from "@/lib/external-navigation";
 
-function checkoutCopy(mode: "sandbox" | "stripe_test" | "local_simulator") {
+function checkoutCopy(mode: "sandbox" | "stripe_test" | "local_simulator" | "local_crypto") {
   if (mode === "stripe_test") {
     return {
       title: "Stripe test-mode checkout",
@@ -23,6 +27,13 @@ function checkoutCopy(mode: "sandbox" | "stripe_test" | "local_simulator") {
       title: "Local payment simulator",
       body: "This demo uses FlowLedger's self-contained simulator. No card numbers, banking credentials, or external payment APIs are used.",
       cta: "Continue to simulator checkout",
+    };
+  }
+  if (mode === "local_crypto") {
+    return {
+      title: "Local crypto test checkout",
+      body: "This demo uses a local Anvil chain and fictional FlowLedger Test USD (mUSDC). No browser wallet, seed phrase, or real cryptocurrency is required.",
+      cta: "Continue to crypto checkout",
     };
   }
   return {
@@ -58,6 +69,10 @@ export default function PublicCheckoutPage() {
       }
       if (result.mode === "local_simulator" && result.redirectUrl) {
         redirectToSimulatorCheckout(result.redirectUrl);
+        return;
+      }
+      if (result.mode === "local_crypto" && result.redirectUrl) {
+        redirectToCryptoCheckout(result.redirectUrl);
         return;
       }
       navigate(`/checkout/${result.checkoutToken}/status`);

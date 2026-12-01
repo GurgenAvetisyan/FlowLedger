@@ -2,7 +2,8 @@
 
 The schema persists identity, merchant membership, sandbox payments, payment status history,
 payment links, checkout sessions, payment-provider operations, and webhook processing records. It
-does not contain a general ledger, provider secrets, cryptocurrency transactions, or AI data.
+does not contain a general ledger, provider secrets, or AI data. Optional local crypto demonstration
+tables store chain deployment metadata and transfer evidence only (never signing keys).
 
 ## Schema
 
@@ -180,6 +181,15 @@ Indexes on `checkout_sessions(status, expires_at)` and
 pending-fee synchronization. Recoverable provider operations continue to use
 `payment_provider_sessions(status, updated_at)` and `webhook_events(outcome, last_attempt_at)`.
 
+Optional local crypto persistence (migration `0006_local_crypto_payments`) adds:
+
+- `crypto_chain_deployments` — chain instance identity and trusted mUSDC address
+- `crypto_payment_intents` — unique receiving address and exact token atomic amount per checkout
+- `crypto_transfer_evidence` — unique `(chain_instance_id, tx_hash, log_index)` transfer evidence
+- `crypto_submission_intents` — durable demo-funding submission idempotency
+
+These tables never store development signing keys. See [crypto-payments.md](crypto-payments.md).
+
 Generation is a development action. Migration is an explicit release/development action and is
 never part of API or worker startup. Inside Docker, apply committed migrations with:
 
@@ -199,8 +209,12 @@ require a database name ending in `_test` and a Redis URL with a positive, non-d
 ```sh
 TEST_DATABASE_URL=postgresql://flowledger:flowledger_dev@127.0.0.1:5432/flowledger_test \
 TEST_REDIS_URL=redis://127.0.0.1:6379/1 \
+CRYPTO_RPC_URL=http://127.0.0.1:8545 \
 SESSION_SECRET=test-only-session-secret-at-least-32-characters \
 pnpm test:integration
 ```
+
+Crypto integration coverage requires a reachable local Anvil endpoint and a built MockUSDC
+artifact (`packages/contracts/out`).
 
 Never reuse development, staging, or production targets for this command.

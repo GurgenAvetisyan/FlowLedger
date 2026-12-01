@@ -41,13 +41,13 @@ local setup simple; a production deployment may isolate queue Redis later.
 
 ## Job types
 
-| Job                       | Purpose                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `payment.reconcile`       | Reconcile one checkout session through existing provider services                |
-| `payment.reconcile.sweep` | Discover recoverable provider operations and reconcile a bounded batch           |
-| `checkout.expire`         | Mark elapsed checkout access expired and reconcile provider state first          |
-| `payment.fee.sync`        | Refresh successful payments whose provider fee status is still pending           |
-| `provider.recover`        | Recover creating/indeterminate provider sessions through the same reconcile path |
+| Job                       | Purpose                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `payment.reconcile`       | Reconcile one checkout through simulator, Stripe, or local crypto provider state                           |
+| `payment.reconcile.sweep` | Discover recoverable provider operations and reconcile a bounded batch                                     |
+| `checkout.expire`         | Mark elapsed checkout access expired and reconcile provider state first                                    |
+| `payment.fee.sync`        | Refresh successful payments whose provider fee status is still pending (crypto fees stay `not_applicable`) |
+| `provider.recover`        | Recover creating/indeterminate provider sessions through the same reconcile path                           |
 
 Payloads contain internal identifiers and operational metadata only. Raw webhook bodies, customer
 emails, public tokens, and credentials are never placed in Redis jobs.
@@ -137,5 +137,7 @@ docker compose up --build -d
 docker compose --profile tools run --rm migrate
 ```
 
-Simulator mode requires no Stripe credentials. The worker reuses the API image and remains
-credential-free in the default local simulator configuration.
+Simulator mode requires no Stripe credentials. Local crypto mode requires Anvil plus a registered
+mUSDC deployment and reconciles through the same `payment.reconcile` path using on-chain evidence
+rather than provider webhooks. The worker reuses the API image and remains credential-free in the
+default local simulator configuration.

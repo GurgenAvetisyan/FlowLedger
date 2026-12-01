@@ -11,7 +11,19 @@ import {
   type PaymentStatus,
 } from "@flowledger/shared";
 import type { Database } from "../../db/client.js";
-import { merchantMembers, merchants, paymentEvents, payments } from "../../db/schema.js";
+import {
+  cryptoPaymentIntents,
+  cryptoTransferEvidence,
+  merchantMembers,
+  merchants,
+  paymentEvents,
+  payments,
+} from "../../db/schema.js";
+import {
+  LOCAL_CRYPTO_NETWORK_NAME,
+  LOCAL_CRYPTO_TOKEN_SYMBOL,
+} from "../payment-providers/crypto/constants.js";
+import { formatTokenAtomic } from "../payment-providers/crypto/money.js";
 import { toPaymentEvent, toPaymentSummary } from "./dto.js";
 import { InvalidPaymentTransitionError, canTransitionPayment } from "./transitions.js";
 import type {
@@ -428,11 +440,62 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(paymentEvents)
       .where(eq(paymentEvents.paymentId, paymentId))
       .orderBy(asc(paymentEvents.createdAt), asc(paymentEvents.id));
+
+    let crypto: PaymentDetails["crypto"] = null;
+    if (row.payment.provider === "local_crypto") {
+      const [intent] = await this.database
+        .select()
+        .from(cryptoPaymentIntents)
+        .where(
+          and(
+            eq(cryptoPaymentIntents.paymentId, paymentId),
+            eq(cryptoPaymentIntents.merchantId, merchantId),
+          ),
+        )
+        .limit(1);
+      if (intent) {
+        const evidenceRows = await this.database
+          .select()
+          .from(cryptoTransferEvidence)
+          .where(
+            and(
+              eq(cryptoTransferEvidence.paymentId, paymentId),
+              eq(cryptoTransferEvidence.merchantId, merchantId),
+            ),
+          )
+          .orderBy(desc(cryptoTransferEvidence.updatedAt), desc(cryptoTransferEvidence.id))
+          .limit(5);
+        const preferred =
+          evidenceRows.find((entry) => entry.confirmationState === "investigation_required") ??
+          evidenceRows.find((entry) => entry.confirmationState === "confirmed") ??
+          evidenceRows.find((entry) => entry.matchedExpectedAmount) ??
+          evidenceRows[0];
+        crypto = {
+          networkName: LOCAL_CRYPTO_NETWORK_NAME,
+          chainId: intent.chainId.toString(),
+          chainInstanceId: intent.chainInstanceId,
+          tokenSymbol: LOCAL_CRYPTO_TOKEN_SYMBOL,
+          tokenAddress: intent.tokenAddress,
+          receivingAddress: intent.receivingAddress,
+          amountTokenAtomic: intent.amountTokenAtomic.toString(),
+          amountTokenDisplay: formatTokenAtomic(intent.amountTokenAtomic),
+          txHash: preferred?.txHash ?? null,
+          confirmationsObserved: preferred?.confirmationsObserved ?? 0,
+          requiredConfirmations: intent.requiredConfirmations,
+          confirmationState: preferred?.confirmationState ?? null,
+          observedAt: preferred?.observedAt?.toISOString() ?? null,
+          confirmedAt: preferred?.confirmedAt?.toISOString() ?? null,
+          diagnosticCode: preferred?.diagnosticCode ?? null,
+        };
+      }
+    }
+
     return {
       access: "authorized",
       value: paymentDetailsSchema.parse({
         ...toPaymentSummary(row.payment),
         events: events.map(toPaymentEvent),
+        crypto,
       }),
     };
   }

@@ -42,7 +42,7 @@ export interface VerifiedProviderEvent {
   objectId: string | null;
 }
 
-export type PaymentProviderId = "stripe_test" | "local_simulator";
+export type PaymentProviderId = "stripe_test" | "local_simulator" | "local_crypto";
 
 export interface CheckoutProvider {
   readonly id: PaymentProviderId;
@@ -56,14 +56,25 @@ export interface CheckoutProvider {
 
 export function checkoutModeFor(
   provider: CheckoutProvider | undefined,
-): "sandbox" | "stripe_test" | "local_simulator" {
+): "sandbox" | "stripe_test" | "local_simulator" | "local_crypto" {
   if (!provider) return "sandbox";
-  return provider.id === "stripe_test" ? "stripe_test" : "local_simulator";
+  if (provider.id === "stripe_test") return "stripe_test";
+  if (provider.id === "local_crypto") return "local_crypto";
+  return "local_simulator";
 }
 
 export function isProviderSessionId(providerId: PaymentProviderId, sessionId: string): boolean {
   if (providerId === "stripe_test") return sessionId.startsWith("cs_test_");
+  if (providerId === "local_crypto") return sessionId.startsWith("cs_crypto_");
   return sessionId.startsWith("cs_sim_");
+}
+
+export function paymentMethodForProvider(
+  providerId: PaymentProviderId | undefined,
+): "card" | "crypto" | "unselected" {
+  if (!providerId) return "unselected";
+  if (providerId === "local_crypto") return "crypto";
+  return "card";
 }
 
 export class DefiniteProviderError extends Error {

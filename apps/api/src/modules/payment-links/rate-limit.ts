@@ -40,7 +40,7 @@ export class CheckoutRateLimiter {
   }
 
   async consume(
-    scope: "link" | "checkout" | "simulator",
+    scope: "link" | "checkout" | "simulator" | "crypto",
     ip: string,
     token: string,
   ): Promise<void> {

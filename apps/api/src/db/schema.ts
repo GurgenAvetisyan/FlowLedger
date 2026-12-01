@@ -52,6 +52,21 @@ export const webhookProcessingOutcome = pgEnum("webhook_processing_outcome", [
   "quarantined",
   "retryable_failure",
 ]);
+export const cryptoConfirmationState = pgEnum("crypto_confirmation_state", [
+  "observed",
+  "confirming",
+  "confirmed",
+  "orphaned",
+  "mismatched",
+  "investigation_required",
+]);
+export const cryptoSubmissionState = pgEnum("crypto_submission_state", [
+  "intent_recorded",
+  "broadcast",
+  "mined",
+  "failed",
+  "ambiguous",
+]);
 
 export const users = pgTable(
   "users",
@@ -478,5 +493,239 @@ export const simulatorCheckoutStates = pgTable(
       sql`${table.paymentState} in ('unpaid', 'paid', 'no_payment_required')`,
     ),
     index("simulator_checkout_states_merchant_idx").on(table.merchantId, table.createdAt),
+  ],
+);
+
+export const cryptoChainDeployments = pgTable(
+  "crypto_chain_deployments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    chainId: bigint("chain_id", { mode: "bigint" }).notNull(),
+    chainInstanceId: text("chain_instance_id").notNull(),
+    tokenAddress: text("token_address").notNull(),
+    tokenSymbol: text("token_symbol").notNull().default("mUSDC"),
+    tokenDecimals: bigint("token_decimals", { mode: "number" }).notNull().default(6),
+    tokenName: text("token_name").notNull().default("FlowLedger Test USD"),
+    deployerAddress: text("deployer_address").notNull(),
+    deploymentTxHash: text("deployment_tx_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("crypto_chain_deployments_instance_unique").on(table.chainInstanceId),
+    uniqueIndex("crypto_chain_deployments_chain_token_unique").on(
+      table.chainId,
+      table.chainInstanceId,
+      table.tokenAddress,
+    ),
+    check("crypto_chain_deployments_chain_local", sql`${table.chainId} = 31337`),
+    check(
+      "crypto_chain_deployments_instance_valid",
+      sql`${table.chainInstanceId} ~ '^flchain_[A-Za-z0-9_-]{8,120}$'`,
+    ),
+    check(
+      "crypto_chain_deployments_token_address",
+      sql`${table.tokenAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check(
+      "crypto_chain_deployments_deployer_address",
+      sql`${table.deployerAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check("crypto_chain_deployments_decimals_six", sql`${table.tokenDecimals} = 6`),
+    check("crypto_chain_deployments_symbol_musdc", sql`${table.tokenSymbol} = 'mUSDC'`),
+  ],
+);
+
+export const cryptoPaymentIntents = pgTable(
+  "crypto_payment_intents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    providerSessionId: text("provider_session_id").notNull(),
+    checkoutSessionId: uuid("checkout_session_id").notNull(),
+    paymentId: uuid("payment_id").notNull(),
+    merchantId: uuid("merchant_id").notNull(),
+    chainDeploymentId: uuid("chain_deployment_id")
+      .notNull()
+      .references(() => cryptoChainDeployments.id, { onDelete: "restrict" }),
+    chainId: bigint("chain_id", { mode: "bigint" }).notNull(),
+    chainInstanceId: text("chain_instance_id").notNull(),
+    tokenAddress: text("token_address").notNull(),
+    receivingAddress: text("receiving_address").notNull(),
+    amountUsdMinor: bigint("amount_usd_minor", { mode: "bigint" }).notNull(),
+    amountTokenAtomic: bigint("amount_token_atomic", { mode: "bigint" }).notNull(),
+    requiredConfirmations: bigint("required_confirmations", { mode: "number" })
+      .notNull()
+      .default(3),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("crypto_payment_intents_session_unique").on(table.providerSessionId),
+    uniqueIndex("crypto_payment_intents_checkout_unique").on(table.checkoutSessionId),
+    uniqueIndex("crypto_payment_intents_payment_unique").on(table.paymentId),
+    uniqueIndex("crypto_payment_intents_receiving_unique").on(
+      table.chainInstanceId,
+      table.receivingAddress,
+    ),
+    foreignKey({
+      columns: [table.checkoutSessionId, table.paymentId, table.merchantId],
+      foreignColumns: [
+        checkoutSessions.id,
+        checkoutSessions.paymentId,
+        checkoutSessions.merchantId,
+      ],
+      name: "crypto_payment_intents_checkout_payment_merchant_fk",
+    }).onDelete("restrict"),
+    check(
+      "crypto_payment_intents_session_id",
+      sql`${table.providerSessionId} ~ '^cs_crypto_[A-Za-z0-9_-]+$'`,
+    ),
+    check("crypto_payment_intents_chain_local", sql`${table.chainId} = 31337`),
+    check(
+      "crypto_payment_intents_token_address",
+      sql`${table.tokenAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check(
+      "crypto_payment_intents_receiving_address",
+      sql`${table.receivingAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check("crypto_payment_intents_usd_positive", sql`${table.amountUsdMinor} > 0`),
+    check("crypto_payment_intents_token_positive", sql`${table.amountTokenAtomic} > 0`),
+    check(
+      "crypto_payment_intents_conversion",
+      sql`${table.amountTokenAtomic} = ${table.amountUsdMinor} * 10000`,
+    ),
+    check(
+      "crypto_payment_intents_confirmations_positive",
+      sql`${table.requiredConfirmations} between 1 and 64`,
+    ),
+    index("crypto_payment_intents_pending_idx").on(table.expiresAt, table.createdAt),
+    index("crypto_payment_intents_merchant_created_idx").on(
+      table.merchantId,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const cryptoTransferEvidence = pgTable(
+  "crypto_transfer_evidence",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    intentId: uuid("intent_id")
+      .notNull()
+      .references(() => cryptoPaymentIntents.id, { onDelete: "restrict" }),
+    checkoutSessionId: uuid("checkout_session_id").notNull(),
+    paymentId: uuid("payment_id").notNull(),
+    merchantId: uuid("merchant_id").notNull(),
+    chainInstanceId: text("chain_instance_id").notNull(),
+    txHash: text("tx_hash").notNull(),
+    logIndex: bigint("log_index", { mode: "number" }).notNull(),
+    blockNumber: bigint("block_number", { mode: "bigint" }).notNull(),
+    blockHash: text("block_hash").notNull(),
+    fromAddress: text("from_address").notNull(),
+    toAddress: text("to_address").notNull(),
+    tokenAddress: text("token_address").notNull(),
+    amountTokenAtomic: bigint("amount_token_atomic", { mode: "bigint" }).notNull(),
+    confirmationState: cryptoConfirmationState("confirmation_state").notNull().default("observed"),
+    confirmationsObserved: bigint("confirmations_observed", { mode: "number" })
+      .notNull()
+      .default(0),
+    matchedExpectedAmount: boolean("matched_expected_amount").notNull().default(false),
+    diagnosticCode: text("diagnostic_code"),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull().defaultNow(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    invalidatedAt: timestamp("invalidated_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("crypto_transfer_evidence_event_unique").on(
+      table.chainInstanceId,
+      table.txHash,
+      table.logIndex,
+    ),
+    foreignKey({
+      columns: [table.checkoutSessionId, table.paymentId, table.merchantId],
+      foreignColumns: [
+        checkoutSessions.id,
+        checkoutSessions.paymentId,
+        checkoutSessions.merchantId,
+      ],
+      name: "crypto_transfer_evidence_checkout_payment_merchant_fk",
+    }).onDelete("restrict"),
+    check("crypto_transfer_evidence_tx_hash", sql`${table.txHash} ~ '^0x[a-fA-F0-9]{64}$'`),
+    check("crypto_transfer_evidence_block_hash", sql`${table.blockHash} ~ '^0x[a-fA-F0-9]{64}$'`),
+    check(
+      "crypto_transfer_evidence_from_address",
+      sql`${table.fromAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check("crypto_transfer_evidence_to_address", sql`${table.toAddress} ~ '^0x[a-fA-F0-9]{40}$'`),
+    check(
+      "crypto_transfer_evidence_token_address",
+      sql`${table.tokenAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check("crypto_transfer_evidence_amount_positive", sql`${table.amountTokenAtomic} > 0`),
+    check("crypto_transfer_evidence_log_index_nonneg", sql`${table.logIndex} >= 0`),
+    check("crypto_transfer_evidence_block_positive", sql`${table.blockNumber} >= 0`),
+    check(
+      "crypto_transfer_evidence_confirmations_nonneg",
+      sql`${table.confirmationsObserved} >= 0`,
+    ),
+    check(
+      "crypto_transfer_evidence_diagnostic_bounded",
+      sql`${table.diagnosticCode} is null or length(${table.diagnosticCode}) between 1 and 80`,
+    ),
+    index("crypto_transfer_evidence_pending_idx").on(
+      table.confirmationState,
+      table.updatedAt,
+      table.id,
+    ),
+    index("crypto_transfer_evidence_payment_idx").on(table.paymentId, table.observedAt),
+  ],
+);
+
+export const cryptoSubmissionIntents = pgTable(
+  "crypto_submission_intents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    paymentIntentId: uuid("payment_intent_id")
+      .notNull()
+      .references(() => cryptoPaymentIntents.id, { onDelete: "restrict" }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    state: cryptoSubmissionState("state").notNull().default("intent_recorded"),
+    fromAddress: text("from_address").notNull(),
+    toAddress: text("to_address").notNull(),
+    amountTokenAtomic: bigint("amount_token_atomic", { mode: "bigint" }).notNull(),
+    txHash: text("tx_hash"),
+    nonce: bigint("nonce", { mode: "number" }),
+    failureReason: text("failure_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("crypto_submission_intents_idempotency_unique").on(
+      table.paymentIntentId,
+      table.idempotencyKey,
+    ),
+    check(
+      "crypto_submission_intents_idempotency_valid",
+      sql`${table.idempotencyKey} ~ '^[A-Za-z0-9._~-]{16,128}$'`,
+    ),
+    check(
+      "crypto_submission_intents_from_address",
+      sql`${table.fromAddress} ~ '^0x[a-fA-F0-9]{40}$'`,
+    ),
+    check("crypto_submission_intents_to_address", sql`${table.toAddress} ~ '^0x[a-fA-F0-9]{40}$'`),
+    check("crypto_submission_intents_amount_positive", sql`${table.amountTokenAtomic} > 0`),
+    check(
+      "crypto_submission_intents_tx_hash",
+      sql`${table.txHash} is null or ${table.txHash} ~ '^0x[a-fA-F0-9]{64}$'`,
+    ),
+    check(
+      "crypto_submission_intents_failure_bounded",
+      sql`${table.failureReason} is null or length(${table.failureReason}) between 1 and 120`,
+    ),
+    index("crypto_submission_intents_state_updated_idx").on(table.state, table.updatedAt),
   ],
 );

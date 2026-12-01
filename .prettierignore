@@ -3,3 +3,8 @@ node_modules
 dist
 coverage
 pnpm-lock.yaml
+packages/contracts/lib/**
+packages/contracts/cache/**
+packages/contracts/out/**
+packages/contracts/broadcast/**
+**/*.sol

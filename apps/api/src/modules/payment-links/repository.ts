@@ -415,10 +415,19 @@ export class DrizzlePaymentLinkRepository implements PaymentLinkRepository {
           reference: paymentReference(),
           amountMinor: row.link.amountMinor,
           feeMinor: 0n,
-          feeStatus: this.checkoutProvider ? "pending" : "not_applicable",
+          feeStatus:
+            this.checkoutProvider?.id === "local_crypto"
+              ? "not_applicable"
+              : this.checkoutProvider
+                ? "pending"
+                : "not_applicable",
           currency: row.link.currency,
           status: "pending",
-          paymentMethod: this.checkoutProvider ? "card" : "unselected",
+          paymentMethod: this.checkoutProvider
+            ? this.checkoutProvider.id === "local_crypto"
+              ? "crypto"
+              : "card"
+            : "unselected",
           provider: this.checkoutProvider?.id ?? "sandbox_checkout",
           customerEmail: request.customerEmail,
           createdAt: now,

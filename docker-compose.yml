@@ -55,6 +55,14 @@ services:
       STRIPE_REQUEST_TIMEOUT_MS: ${STRIPE_REQUEST_TIMEOUT_MS:-10000}
       STRIPE_NETWORK_RETRIES: ${STRIPE_NETWORK_RETRIES:-1}
       STRIPE_WEBHOOK_TOLERANCE_SECONDS: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:-300}
+      CRYPTO_RPC_URL: ${CRYPTO_RPC_URL:-http://anvil:8545}
+      CRYPTO_CHAIN_ID: ${CRYPTO_CHAIN_ID:-31337}
+      CRYPTO_CHAIN_INSTANCE_ID: ${CRYPTO_CHAIN_INSTANCE_ID:-}
+      CRYPTO_TOKEN_ADDRESS: ${CRYPTO_TOKEN_ADDRESS:-}
+      CRYPTO_REQUIRED_CONFIRMATIONS: ${CRYPTO_REQUIRED_CONFIRMATIONS:-3}
+      CRYPTO_RPC_TIMEOUT_MS: ${CRYPTO_RPC_TIMEOUT_MS:-8000}
+      CRYPTO_DEMO_FUNDING_ENABLED: ${CRYPTO_DEMO_FUNDING_ENABLED:-false}
+      CRYPTO_DEMO_PRIVATE_KEY: ${CRYPTO_DEMO_PRIVATE_KEY:-}
       JOB_WORKER_CONCURRENCY: ${JOB_WORKER_CONCURRENCY:-2}
       JOB_BATCH_SIZE: ${JOB_BATCH_SIZE:-25}
       JOB_ATTEMPTS: ${JOB_ATTEMPTS:-5}
@@ -73,6 +81,7 @@ services:
       - ./apps/api/src:/workspace/apps/api/src
       - ./apps/api/drizzle:/workspace/apps/api/drizzle
       - ./packages/shared/src:/workspace/packages/shared/src
+      - ./packages/contracts/out:/workspace/packages/contracts/out:ro
     depends_on:
       postgres:
         condition: service_started
@@ -107,6 +116,14 @@ services:
       STRIPE_REQUEST_TIMEOUT_MS: ${STRIPE_REQUEST_TIMEOUT_MS:-10000}
       STRIPE_NETWORK_RETRIES: ${STRIPE_NETWORK_RETRIES:-1}
       STRIPE_WEBHOOK_TOLERANCE_SECONDS: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:-300}
+      CRYPTO_RPC_URL: ${CRYPTO_RPC_URL:-http://anvil:8545}
+      CRYPTO_CHAIN_ID: ${CRYPTO_CHAIN_ID:-31337}
+      CRYPTO_CHAIN_INSTANCE_ID: ${CRYPTO_CHAIN_INSTANCE_ID:-}
+      CRYPTO_TOKEN_ADDRESS: ${CRYPTO_TOKEN_ADDRESS:-}
+      CRYPTO_REQUIRED_CONFIRMATIONS: ${CRYPTO_REQUIRED_CONFIRMATIONS:-3}
+      CRYPTO_RPC_TIMEOUT_MS: ${CRYPTO_RPC_TIMEOUT_MS:-8000}
+      CRYPTO_DEMO_FUNDING_ENABLED: ${CRYPTO_DEMO_FUNDING_ENABLED:-false}
+      CRYPTO_DEMO_PRIVATE_KEY: ${CRYPTO_DEMO_PRIVATE_KEY:-}
       JOB_WORKER_CONCURRENCY: ${JOB_WORKER_CONCURRENCY:-2}
       JOB_BATCH_SIZE: ${JOB_BATCH_SIZE:-25}
       JOB_ATTEMPTS: ${JOB_ATTEMPTS:-5}
@@ -194,9 +211,69 @@ services:
       retries: 10
     networks: [internal]
 
+  anvil:
+    profiles: [crypto]
+    image: ghcr.io/foundry-rs/foundry:v1.3.6@sha256:7026b071fb16606a14426acc0a0e2cd57f80b96abd7e7d371fef8dafe1712cdf
+    entrypoint: ["anvil"]
+    command:
+      [
+        "--host",
+        "0.0.0.0",
+        "--chain-id",
+        "31337",
+        "--block-time",
+        "1",
+        "--state",
+        "/data/anvil-state.json",
+      ]
+    volumes:
+      - anvil_data:/data
+    ports:
+      - "${ANVIL_HOST:-127.0.0.1}:${ANVIL_PORT:-8545}:8545"
+    healthcheck:
+      test: ["CMD", "cast", "block-number", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    networks: [internal]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Ephemeral chain used only for destructive identity/reset verification. No durable state volume.
+  anvil-isolated:
+    profiles: [crypto]
+    image: ghcr.io/foundry-rs/foundry:v1.3.6@sha256:7026b071fb16606a14426acc0a0e2cd57f80b96abd7e7d371fef8dafe1712cdf
+    entrypoint: ["anvil"]
+    command:
+      [
+        "--host",
+        "0.0.0.0",
+        "--chain-id",
+        "31337",
+        "--mnemonic",
+        "test test test test test test test test test test test junk",
+        "--accounts",
+        "3",
+      ]
+    ports:
+      - "${ANVIL_ISOLATED_HOST:-127.0.0.1}:${ANVIL_ISOLATED_PORT:-18545}:8545"
+    healthcheck:
+      test: ["CMD", "cast", "block-number", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    networks: [internal]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
   postgres_data:
   redis_data:
+  anvil_data:
 
 networks:
   edge:

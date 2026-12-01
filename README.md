@@ -4,12 +4,14 @@ FlowLedger is a portfolio fintech SaaS application for exploring secure merchant
 architecture. It provides account registration, Redis-backed sessions, merchant memberships,
 database-backed payment analytics, transaction inspection, reusable payment links, public checkout
 initiation, a default self-contained local payment simulator, optional Stripe test-mode hosted
-Checkout with signed webhooks, and Redis-backed BullMQ workers for payment reconciliation in a
-TypeScript modular monolith.
+Checkout with signed webhooks, an optional local Anvil crypto checkout with fictional mUSDC, and
+Redis-backed BullMQ workers for payment reconciliation in a TypeScript modular monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
 Default simulator payments are explicitly fictional. Optional Stripe test-mode charges are still not
-live money movement. Connect, cryptocurrency operations, and AI analysis are not implemented.
+live money movement. Optional local crypto payments use Anvil and a fictional ERC-20 with no real
+value. Connect, mainnet/public-testnet crypto, real USDC, custody, and AI analysis are not
+implemented.
 
 ## Current functionality
 
@@ -25,6 +27,7 @@ live money movement. Connect, cryptocurrency operations, and AI analysis are not
 - Unauthenticated checkout initiation with PostgreSQL-backed idempotency
 - Default local payment simulator with labelled test scenarios and signed simulator events
 - Optional Stripe test-mode hosted Checkout, signed webhooks, and bounded reconciliation
+- Optional local Anvil crypto checkout with fictional mUSDC, confirmation tracking, and credential-free demo transfers
 - BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, and recovery
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
@@ -106,6 +109,10 @@ capabilities, and enable `no-new-privileges`. Application startup never migrates
 profile command above after the database is healthy. See
 [docs/background-jobs.md](docs/background-jobs.md) for queue semantics and recovery guarantees.
 
+Optional local crypto mode uses the Compose `crypto` profile (Anvil on loopback
+`127.0.0.1:8545`) plus a Mock USDC deploy step. See
+[docs/crypto-payments.md](docs/crypto-payments.md).
+
 Production image targets can be built independently:
 
 ```sh
@@ -138,8 +145,9 @@ without a trusted reverse proxy; behind one, configure the exact hop count and t
 before enabling production Secure cookies. `CHECKOUT_RATE_LIMIT_WINDOW_MS` and
 `CHECKOUT_RATE_LIMIT_MAX` bound public link and checkout traffic. `PAYMENT_PROVIDER` defaults to
 `simulator`. Set `PAYMENT_PROVIDER=stripe` with Stripe test-mode secrets only when exercising the
-optional Stripe integration. See [docs/payment-simulator.md](docs/payment-simulator.md) and
-[docs/stripe.md](docs/stripe.md).
+optional Stripe integration, or `PAYMENT_PROVIDER=crypto` for local Anvil mUSDC checkout. See
+[docs/payment-simulator.md](docs/payment-simulator.md), [docs/crypto-payments.md](docs/crypto-payments.md),
+and [docs/stripe.md](docs/stripe.md).
 
 ## Lifecycle and security controls
 
@@ -199,11 +207,11 @@ filters, payment history, payment links, checkout sessions, and the local paymen
 API and PostgreSQL. Included payment records are fictional unless an operator separately configures
 and verifies Stripe test mode. See [docs/design-system.md](docs/design-system.md).
 
-Optional Stripe test-mode setup and recovery details are documented in
-[docs/stripe.md](docs/stripe.md). Planned product areas include customer management,
-cryptocurrency payments, live Stripe operations, Connect/payouts, and financial insights. They
-require separate domain models, threat analysis, authorization rules, and integration design before
-implementation.
+Optional Stripe test-mode setup is documented in [docs/stripe.md](docs/stripe.md). Optional local
+Anvil crypto checkout is documented in [docs/crypto-payments.md](docs/crypto-payments.md). Planned
+product areas include customer management, mainnet/public-testnet crypto, live Stripe operations,
+Connect/payouts, and financial insights. They require separate domain models, threat analysis,
+authorization rules, and integration design before implementation.
 
 ## Known limitations
 

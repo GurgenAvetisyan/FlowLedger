@@ -6,7 +6,12 @@ import {
   payments,
   webhookEvents,
 } from "../../db/schema.js";
-import { isProviderSessionId, type CheckoutProvider, type VerifiedProviderEvent } from "./types.js";
+import {
+  isProviderSessionId,
+  paymentMethodForProvider,
+  type CheckoutProvider,
+  type VerifiedProviderEvent,
+} from "./types.js";
 
 const supportedEvents = new Set([
   "checkout.session.completed",
@@ -182,12 +187,19 @@ export class ProviderWebhookService {
           .set({
             status: nextStatus,
             succeededAt,
-            paymentMethod: "card",
+            paymentMethod: paymentMethodForProvider(this.provider.id),
             feeMinor:
-              providerSession.fee.status === "known"
-                ? providerSession.fee.amountMinor
-                : payment.feeMinor,
-            feeStatus: providerSession.fee.status === "known" ? "known" : payment.feeStatus,
+              this.provider.id === "local_crypto"
+                ? 0n
+                : providerSession.fee.status === "known"
+                  ? providerSession.fee.amountMinor
+                  : payment.feeMinor,
+            feeStatus:
+              this.provider.id === "local_crypto"
+                ? "not_applicable"
+                : providerSession.fee.status === "known"
+                  ? "known"
+                  : payment.feeStatus,
             updatedAt: now,
           })
           .where(eq(payments.id, payment.id));

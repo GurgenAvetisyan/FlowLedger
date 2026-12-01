@@ -99,7 +99,9 @@ function TransactionDetails({
                 ],
                 [
                   "Processing fee",
-                  value.feeMinor === null ? (
+                  value.feeStatus === "not_applicable" ? (
+                    <span className="text-muted-foreground">Not applicable</span>
+                  ) : value.feeMinor === null || value.feeStatus === "pending" ? (
                     <span className="text-muted-foreground">Pending reconciliation</span>
                   ) : (
                     <CurrencyDisplay amountMinor={value.feeMinor} currency={value.currency} />
@@ -107,7 +109,9 @@ function TransactionDetails({
                 ],
                 [
                   "Net amount",
-                  value.netAmountMinor === null ? (
+                  value.feeStatus === "not_applicable" ? (
+                    <CurrencyDisplay amountMinor={value.amountMinor} currency={value.currency} />
+                  ) : value.netAmountMinor === null || value.feeStatus === "pending" ? (
                     <span className="text-muted-foreground">Pending reconciliation</span>
                   ) : (
                     <CurrencyDisplay amountMinor={value.netAmountMinor} currency={value.currency} />
@@ -120,11 +124,46 @@ function TransactionDetails({
                     ? "Local simulator (fictional)"
                     : value.provider === "stripe_test"
                       ? "Stripe test mode"
-                      : value.provider,
+                      : value.provider === "local_crypto"
+                        ? "Local crypto (mUSDC)"
+                        : value.provider,
                 ],
                 ["Customer email", value.customerEmail ?? "Not provided"],
                 ["Created", utcDate(value.createdAt)],
                 ["Completed", value.succeededAt ? utcDate(value.succeededAt) : "Not completed"],
+                ...(value.crypto
+                  ? ([
+                      ["Network", value.crypto.networkName],
+                      ["Chain ID", value.crypto.chainId],
+                      ["Token", `${value.crypto.amountTokenDisplay} ${value.crypto.tokenSymbol}`],
+                      [
+                        "Confirmations",
+                        `${value.crypto.confirmationsObserved}/${value.crypto.requiredConfirmations}`,
+                      ],
+                      [
+                        "Chain status",
+                        value.crypto.confirmationState?.replaceAll("_", " ") ?? "No evidence yet",
+                      ],
+                      [
+                        "Investigation required",
+                        value.crypto.confirmationState === "investigation_required" ? "Yes" : "No",
+                      ],
+                      ["Transaction hash", value.crypto.txHash ?? "Not observed"],
+                      [
+                        "Evidence observed",
+                        value.crypto.observedAt ? utcDate(value.crypto.observedAt) : "Not observed",
+                      ],
+                      [
+                        "Evidence confirmed",
+                        value.crypto.confirmedAt
+                          ? utcDate(value.crypto.confirmedAt)
+                          : "Not confirmed",
+                      ],
+                      ...(value.crypto.diagnosticCode
+                        ? ([["Investigation code", value.crypto.diagnosticCode]] as const)
+                        : []),
+                    ] as const)
+                  : []),
               ].map(([label, content]) => (
                 <div key={String(label)}>
                   <dt className="text-xs text-muted-foreground">{label}</dt>

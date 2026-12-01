@@ -18,11 +18,17 @@ days. Intervals use UTC and are half-open: the start is included and the end is 
   `null` when the previous value is zero, avoiding an infinite or misleading percentage.
 - **Daily revenue:** successful amount grouped by UTC completion day; missing dates are returned as
   exact zero values.
-- **Payment-method distribution:** successful payments grouped by method and completion interval.
+- **Payment-method distribution:** successful payments grouped by method and completion interval
+  (`card`, `crypto`, and other recorded methods).
 
 Created-at transaction metrics and succeeded-at revenue metrics intentionally answer different
 questions. A payment created before the selected interval but completed inside it contributes to
-revenue, not to the interval's created-at cohort.
+revenue, not to the interval's created-at cohort. Pending crypto payments and mismatched on-chain
+transfers do not increase gross revenue. Confirmed local crypto payments contribute exactly once
+after required confirmations. Crypto `fee_status=not_applicable` means native gas is excluded from
+USD fee and net-revenue fee deductions. Post-confirmation chain invalidation marks investigation
+metadata without automatically reversing historical succeeded totals; see
+[crypto-payments.md](crypto-payments.md).
 
 ## Correctness and query design
 

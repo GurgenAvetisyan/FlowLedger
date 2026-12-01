@@ -21,7 +21,8 @@
     "jobs:status": "tsx src/jobs-cli.ts status",
     "jobs:failed": "tsx src/jobs-cli.ts failed",
     "jobs:retry": "tsx src/jobs-cli.ts retry",
-    "jobs:health": "tsx src/jobs-cli.ts health"
+    "jobs:health": "tsx src/jobs-cli.ts health",
+    "crypto:deploy": "tsx src/crypto-deploy.ts"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",
@@ -31,6 +32,7 @@
     "csrf-sync": "4.2.1",
     "dotenv": "16.4.7",
     "drizzle-orm": "0.45.4",
+    "ethers": "6.15.0",
     "express": "4.22.3",
     "express-session": "1.19.0",
     "helmet": "8.0.0",

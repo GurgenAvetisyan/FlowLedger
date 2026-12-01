@@ -157,9 +157,42 @@ export const paymentEventSchema = z
   })
   .strict();
 
+export const cryptoPaymentEvidenceSchema = z
+  .object({
+    networkName: z.string().min(1).max(120),
+    chainId: z.string().regex(/^[0-9]+$/),
+    chainInstanceId: z.string().min(1).max(140),
+    tokenSymbol: z.literal("mUSDC"),
+    tokenAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+    receivingAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+    amountTokenAtomic: z.string().regex(/^[0-9]+$/),
+    amountTokenDisplay: z.string().min(1).max(64),
+    txHash: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{64}$/)
+      .nullable(),
+    confirmationsObserved: z.number().int().nonnegative(),
+    requiredConfirmations: z.number().int().positive().max(64),
+    confirmationState: z
+      .enum([
+        "observed",
+        "confirming",
+        "confirmed",
+        "orphaned",
+        "mismatched",
+        "investigation_required",
+      ])
+      .nullable(),
+    observedAt: z.string().datetime({ offset: true }).nullable(),
+    confirmedAt: z.string().datetime({ offset: true }).nullable(),
+    diagnosticCode: z.string().max(80).nullable(),
+  })
+  .strict();
+
 export const paymentDetailsSchema = paymentSummarySchema
   .extend({
     events: z.array(paymentEventSchema),
+    crypto: cryptoPaymentEvidenceSchema.nullable().default(null),
   })
   .strict();
 
@@ -336,7 +369,9 @@ export const publicPaymentLinkSchema = z
     amountMinor: paymentLinkAmountSchema,
     currency: z.literal("USD"),
     status: paymentLinkEffectiveStatusSchema,
-    checkoutMode: z.enum(["sandbox", "stripe_test", "local_simulator"]).default("local_simulator"),
+    checkoutMode: z
+      .enum(["sandbox", "stripe_test", "local_simulator", "local_crypto"])
+      .default("local_simulator"),
     expiresAt: z.string().datetime({ offset: true }).nullable(),
   })
   .strict();
@@ -352,7 +387,9 @@ export const checkoutInitiationResponseSchema = z
     checkoutToken: publicTokenSchema,
     status: z.literal("pending"),
     expiresAt: z.string().datetime({ offset: true }),
-    mode: z.enum(["sandbox", "stripe_test", "local_simulator"]).default("local_simulator"),
+    mode: z
+      .enum(["sandbox", "stripe_test", "local_simulator", "local_crypto"])
+      .default("local_simulator"),
     providerStatus: z
       .enum([
         "not_applicable",
@@ -377,6 +414,11 @@ export const checkoutInitiationResponseSchema = z
     }
     if (value.mode === "local_simulator") {
       return /^https?:\/\/[^/\s]+\/simulator\/checkout\/cs_sim_[A-Za-z0-9_-]+$/u.test(
+        value.redirectUrl,
+      );
+    }
+    if (value.mode === "local_crypto") {
+      return /^https?:\/\/[^/\s]+\/crypto\/checkout\/cs_crypto_[A-Za-z0-9_-]+$/u.test(
         value.redirectUrl,
       );
     }

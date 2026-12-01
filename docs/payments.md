@@ -1,9 +1,11 @@
 # Payments
 
 FlowLedger stores merchant payments as a domain foundation for analytics, transaction inspection,
-and public checkout initiation. Sandbox checkout creates fictional pending records. When Stripe
-test mode is enabled, signed provider confirmation can advance those records. FlowLedger does not
-collect card data, issue refunds, settle funds, or process live charges.
+and public checkout initiation. Default simulator checkout creates fictional pending records. When
+Stripe test mode is enabled, signed provider confirmation can advance those records. When local
+crypto mode is enabled, exact on-chain mUSDC transfer evidence can confirm payments after the
+configured confirmation threshold. FlowLedger does not collect card data, issue refunds, settle
+funds, process live charges, or custody production wallets.
 
 ## Data model and monetary precision
 
@@ -18,12 +20,14 @@ Database checks require a positive amount, a nonnegative fee no greater than the
 currency/reference/provider shapes, and a completion timestamp exactly when status is `succeeded`.
 No card number, CVV, private key, provider secret, or payment credential is stored.
 
-Sandbox payment-link checkout creates a payment with method `unselected`, provider
-`sandbox_checkout`, `fee_status=not_applicable`, and status `pending`. Stripe-enabled checkout
-creates a pending card payment with provider `stripe_test` and `fee_status=pending` until
-authoritative fee data is available. Pending records appear in the authorized merchant transaction
-list but do not contribute to gross or net revenue. Browser navigation and checkout initiation
-cannot mark a payment successful.
+Simulator payment-link checkout creates a pending card payment with provider `local_simulator`.
+Stripe-enabled checkout creates a pending card payment with provider `stripe_test` and
+`fee_status=pending` until authoritative fee data is available. Crypto checkout creates a pending
+payment with method `crypto`, provider `local_crypto`, and `fee_status=not_applicable` (native gas
+is never presented as a USD processing fee). Pending records appear in the authorized merchant
+transaction list but do not contribute to gross or net revenue. Browser navigation and checkout
+initiation cannot mark a payment successful; crypto revenue requires confirmed on-chain evidence.
+See [crypto-payments.md](crypto-payments.md).
 
 ## Status transitions
 
