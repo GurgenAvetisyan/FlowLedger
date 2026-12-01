@@ -9,6 +9,7 @@ import type {
   VerifiedProviderEvent,
 } from "../types.js";
 import { AmbiguousProviderError, DefiniteProviderError } from "../types.js";
+import type { SimulatorCoordinationStore } from "./coordination.js";
 
 type Db = Database["db"];
 
@@ -25,6 +26,7 @@ export interface SimulatorProviderOptions {
   publicAppUrl: string;
   webhookSecret: string;
   webhookToleranceSeconds?: number;
+  coordination?: SimulatorCoordinationStore;
 }
 
 interface StoredSimulatorState {
@@ -105,11 +107,6 @@ function checkoutUrlFor(publicAppUrl: string, providerSessionId: string): string
 
 export class LocalPaymentSimulator implements CheckoutProvider {
   readonly id = "local_simulator" as const;
-  private forceNextCreateFailureForMerchantId: string | null = null;
-  private readonly lastSignedEvents = new Map<
-    string,
-    { payload: Buffer; signature: string; eventId: string }
-  >();
 
   constructor(
     private readonly database: Db,
@@ -125,8 +122,10 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     idempotencyKey: string,
   ): Promise<ProviderCheckoutSession> {
     void idempotencyKey;
-    if (this.forceNextCreateFailureForMerchantId === request.merchantId) {
-      this.forceNextCreateFailureForMerchantId = null;
+    if (
+      this.options.coordination &&
+      (await this.options.coordination.consumeForceCreateFailure(request.merchantId))
+    ) {
       throw new AmbiguousProviderError("Simulated provider failure");
     }
     if (request.currency !== "USD" || request.amountMinor <= 0n) {
@@ -274,7 +273,10 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     if (!row) throw new DefiniteProviderError("Simulator checkout session was not found");
 
     if (scenario === "provider_failure") {
-      this.forceNextCreateFailureForMerchantId = row.merchantId;
+      if (!this.options.coordination) {
+        throw new DefiniteProviderError("Simulator coordination store is unavailable");
+      }
+      await this.options.coordination.setForceCreateFailure(row.merchantId);
       return { events: [], signedDeliveries: [] };
     }
 
@@ -283,17 +285,21 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     }
 
     if (scenario === "duplicate_last_event") {
-      const previous = this.lastSignedEvents.get(providerSessionId);
+      if (!this.options.coordination) {
+        throw new DefiniteProviderError("Simulator coordination store is unavailable");
+      }
+      const previous = await this.options.coordination.getLastSignedEvent(providerSessionId);
       if (!previous) {
         throw new DefiniteProviderError("No previous simulator event is available to duplicate");
       }
-      const event = this.verifyWebhook(previous.payload, previous.signature);
+      const payload = Buffer.from(previous.payloadBase64, "base64");
+      const event = this.verifyWebhook(payload, previous.signature);
       if (event.objectId !== providerSessionId) {
         throw new DefiniteProviderError("Duplicate event is not bound to this simulator session");
       }
       return {
         events: [event],
-        signedDeliveries: [{ payload: previous.payload, signature: previous.signature }],
+        signedDeliveries: [{ payload, signature: previous.signature }],
       };
     }
 
@@ -403,11 +409,13 @@ export class LocalPaymentSimulator implements CheckoutProvider {
       };
       const payload = Buffer.from(JSON.stringify(payloadObject), "utf8");
       const signature = this.signEvent(payload);
-      this.lastSignedEvents.set(providerSessionId, {
-        payload,
-        signature,
-        eventId: payloadObject.id,
-      });
+      if (this.options.coordination) {
+        await this.options.coordination.saveLastSignedEvent(providerSessionId, {
+          payloadBase64: payload.toString("base64"),
+          signature,
+          eventId: payloadObject.id,
+        });
+      }
       const verified = this.verifyWebhook(payload, signature);
       events.push(verified);
       signedDeliveries.push({ payload, signature });

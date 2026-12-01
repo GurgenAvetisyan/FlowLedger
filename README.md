@@ -3,8 +3,9 @@
 FlowLedger is a portfolio fintech SaaS application for exploring secure merchant workspace
 architecture. It provides account registration, Redis-backed sessions, merchant memberships,
 database-backed payment analytics, transaction inspection, reusable payment links, public checkout
-initiation, a default self-contained local payment simulator, and optional Stripe test-mode hosted
-Checkout with signed webhooks in a TypeScript modular monolith.
+initiation, a default self-contained local payment simulator, optional Stripe test-mode hosted
+Checkout with signed webhooks, and Redis-backed BullMQ workers for payment reconciliation in a
+TypeScript modular monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
 Default simulator payments are explicitly fictional. Optional Stripe test-mode charges are still not
@@ -24,6 +25,7 @@ live money movement. Connect, cryptocurrency operations, and AI analysis are not
 - Unauthenticated checkout initiation with PostgreSQL-backed idempotency
 - Default local payment simulator with labelled test scenarios and signed simulator events
 - Optional Stripe test-mode hosted Checkout, signed webhooks, and bounded reconciliation
+- BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, and recovery
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 
@@ -40,7 +42,7 @@ live money movement. Connect, cryptocurrency operations, and AI analysis are not
 FlowLedger is a modular monolith in a pnpm workspace:
 
 - `apps/web` owns browser presentation and server-state orchestration.
-- `apps/api` owns HTTP, configuration, and infrastructure lifecycles.
+- `apps/api` owns HTTP, configuration, background workers, and infrastructure lifecycles.
 - `packages/shared` owns intentionally shared runtime-validated transport contracts.
 - `docs` records architectural decisions and engineering constraints.
 
@@ -92,13 +94,17 @@ URL, and continue into the local simulator checkout to exercise succeed/fail/pen
 scenarios. Simulated payments appear in the merchant dashboard and transaction history as
 `local_simulator` records.
 
-PostgreSQL and Redis remain on Docker's internal network and use named volumes. Web and API bind to
-`127.0.0.1` by default; `WEB_HOST`, `API_HOST`, `WEB_PORT`, and `API_PORT` can override the published
-addresses and ports. The Compose `SESSION_SECRET` fallback is a visible development-only value, and
+The default stack runs `web`, `api`, `worker`, `postgres`, and `redis`. PostgreSQL and Redis remain
+on Docker's internal network and use named volumes. Redis uses AOF persistence and
+`maxmemory-policy=noeviction` for BullMQ safety. Web and API bind to `127.0.0.1` by default;
+`WEB_HOST`, `API_HOST`, `WEB_PORT`, and `API_PORT` can override the published addresses and ports.
+The worker reuses the API image, publishes no ports, and writes a local health file for Compose
+checks. The Compose `SESSION_SECRET` fallback is a visible development-only value, and
 `TRUST_PROXY` safely defaults to `false`. Set a random secret and an exact proxy hop count for any
 shared or deployed environment. Application containers run without root privileges, drop Linux
 capabilities, and enable `no-new-privileges`. Application startup never migrates; use the migrate
-profile command above after the database is healthy.
+profile command above after the database is healthy. See
+[docs/background-jobs.md](docs/background-jobs.md) for queue semantics and recovery guarantees.
 
 Production image targets can be built independently:
 

@@ -1,0 +1,229 @@
+import { Worker, type Job } from "bullmq";
+import type { AppConfig } from "../../config.js";
+import { createDatabase } from "../../db/client.js";
+import { createLogger, logSanitizedError } from "../../logger.js";
+import { createCheckoutProvider } from "../../startup.js";
+import {
+  createIORedisKeyValueStore,
+  SimulatorCoordinationStore,
+} from "../payment-providers/simulator/coordination.js";
+import { ProviderReconciliationService } from "../payment-providers/reconciliation-service.js";
+import { ProviderWebhookService } from "../payment-providers/webhook-service.js";
+import { createBullMqConnection } from "./connection.js";
+import {
+  DEFAULT_JOB_ATTEMPTS,
+  DEFAULT_JOB_BACKOFF_MS,
+  DEFAULT_REMOVE_ON_COMPLETE,
+  DEFAULT_REMOVE_ON_FAIL,
+  FLOWLEDGER_QUEUE_NAME,
+  FLOWLEDGER_QUEUE_PREFIX,
+  JOB_NAMES,
+} from "./constants.js";
+import { JobDiscoveryService } from "./discovery.js";
+import { PaymentJobHandlers } from "./handlers.js";
+import {
+  DEFAULT_WORKER_HEALTH_MAX_AGE_MS,
+  writeWorkerHealth,
+  type WorkerHealthSnapshot,
+} from "./health.js";
+import { getQueueCounts, createOpsQueue } from "./ops.js";
+import { PaymentJobQueue } from "./queue.js";
+import { registerJobSchedulers } from "./schedules.js";
+
+const HEALTH_HEARTBEAT_INTERVAL_MS = Math.max(
+  5_000,
+  Math.floor(DEFAULT_WORKER_HEALTH_MAX_AGE_MS / 2),
+);
+
+function bounded<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs);
+    operation.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+export async function createWorkerRuntime(config: AppConfig) {
+  const logger = createLogger(config.LOG_LEVEL);
+  const startedAt = new Date().toISOString();
+  let status: WorkerHealthSnapshot["status"] = "starting";
+  let lastSuccessfulSweepAt: string | null = null;
+
+  const database = createDatabase(config.DATABASE_URL, {
+    connectionTimeoutMs: config.DB_CONNECTION_TIMEOUT_MS,
+    queryTimeoutMs: config.DB_QUERY_TIMEOUT_MS,
+    statementTimeoutMs: config.DB_STATEMENT_TIMEOUT_MS,
+  });
+
+  const producerConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+  });
+  const workerConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: null,
+    enableOfflineQueue: false,
+  });
+
+  await producerConnection.connect();
+  await workerConnection.connect();
+
+  const coordination = new SimulatorCoordinationStore(
+    createIORedisKeyValueStore(producerConnection),
+  );
+  const { provider } = createCheckoutProvider(config, database.db, coordination);
+  const webhookService = new ProviderWebhookService(database.db, provider);
+  const reconciliation = new ProviderReconciliationService(database.db, provider, webhookService);
+  const discovery = new JobDiscoveryService(database.db, provider.id);
+  const handlers = new PaymentJobHandlers({
+    database: database.db,
+    discovery,
+    reconciliation,
+    logger,
+    defaultBatchSize: config.JOB_BATCH_SIZE,
+  });
+
+  const jobQueue = new PaymentJobQueue({
+    connection: producerConnection,
+    logger,
+    producerTimeoutMs: config.JOB_PRODUCER_TIMEOUT_MS,
+    attempts: config.JOB_ATTEMPTS,
+    backoffMs: config.JOB_BACKOFF_MS,
+    removeOnComplete: config.JOB_REMOVE_ON_COMPLETE,
+    removeOnFail: config.JOB_REMOVE_ON_FAIL,
+  });
+
+  await registerJobSchedulers(
+    jobQueue.queue,
+    {
+      reconcileSweepEveryMs: config.JOB_RECONCILE_SWEEP_EVERY_MS,
+      checkoutExpireEveryMs: config.JOB_CHECKOUT_EXPIRE_EVERY_MS,
+      feeSyncEveryMs: config.JOB_FEE_SYNC_EVERY_MS,
+      batchSize: config.JOB_BATCH_SIZE,
+    },
+    logger,
+  );
+
+  const opsQueue = createOpsQueue({ connection: producerConnection });
+
+  const refreshHealth = async (nextStatus: WorkerHealthSnapshot["status"], error?: string) => {
+    status = nextStatus;
+    const queueCounts = await getQueueCounts(opsQueue)
+      .then((counts): WorkerHealthSnapshot["queue"] => ({
+        waiting: counts.waiting ?? 0,
+        active: counts.active ?? 0,
+        failed: counts.failed ?? 0,
+        delayed: counts.delayed ?? 0,
+      }))
+      .catch((): WorkerHealthSnapshot["queue"] => null);
+    await writeWorkerHealth({
+      status,
+      startedAt,
+      updatedAt: new Date().toISOString(),
+      pid: process.pid,
+      lastSuccessfulSweepAt,
+      queue: queueCounts,
+      error,
+    });
+  };
+
+  const worker = new Worker(FLOWLEDGER_QUEUE_NAME, async (job: Job) => handlers.process(job), {
+    connection: workerConnection,
+    prefix: FLOWLEDGER_QUEUE_PREFIX,
+    concurrency: config.JOB_WORKER_CONCURRENCY,
+    lockDuration: config.JOB_LOCK_DURATION_MS,
+    stalledInterval: config.JOB_STALLED_INTERVAL_MS,
+  });
+
+  worker.on("completed", (job) => {
+    if (
+      job.name === JOB_NAMES.paymentReconcileSweep ||
+      job.name === JOB_NAMES.checkoutExpire ||
+      job.name === JOB_NAMES.paymentFeeSync
+    ) {
+      lastSuccessfulSweepAt = new Date().toISOString();
+    }
+    void refreshHealth(status === "draining" ? "draining" : "ready");
+  });
+  worker.on("failed", (job, error) => {
+    logSanitizedError(logger, "Worker job failed", error, {
+      jobId: String(job?.id ?? ""),
+      jobName: job?.name ?? "unknown",
+    });
+    void refreshHealth(status === "draining" ? "draining" : "ready");
+  });
+  worker.on("error", (error) => {
+    logSanitizedError(logger, "Worker runtime error", error);
+  });
+  worker.on("stalled", (jobId) => {
+    logger.warn({ jobId }, "Background job stalled and will be retried");
+  });
+
+  await refreshHealth("ready");
+  const healthHeartbeat = setInterval(() => {
+    if (status !== "ready" && status !== "draining") return;
+    void refreshHealth(status);
+  }, HEALTH_HEARTBEAT_INTERVAL_MS);
+  healthHeartbeat.unref();
+
+  logger.info(
+    {
+      concurrency: config.JOB_WORKER_CONCURRENCY,
+      queue: FLOWLEDGER_QUEUE_NAME,
+      provider: provider.id,
+      attempts: config.JOB_ATTEMPTS ?? DEFAULT_JOB_ATTEMPTS,
+      backoffMs: config.JOB_BACKOFF_MS ?? DEFAULT_JOB_BACKOFF_MS,
+      removeOnComplete: config.JOB_REMOVE_ON_COMPLETE ?? DEFAULT_REMOVE_ON_COMPLETE,
+      removeOnFail: config.JOB_REMOVE_ON_FAIL ?? DEFAULT_REMOVE_ON_FAIL,
+    },
+    "FlowLedger worker ready",
+  );
+
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (reason = "shutdown"): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    logger.info({ reason }, "Shutting down worker runtime");
+    shutdownPromise = (async () => {
+      clearInterval(healthHeartbeat);
+      await refreshHealth("draining");
+      try {
+        await bounded(
+          (async () => {
+            await worker.close();
+            await jobQueue.close();
+            await opsQueue.close();
+            await producerConnection.quit();
+            await workerConnection.quit();
+            await database.close();
+          })(),
+          config.SHUTDOWN_TIMEOUT_MS,
+        );
+        await refreshHealth("stopped");
+      } catch (error) {
+        logSanitizedError(logger, "Worker shutdown incomplete", error);
+        await refreshHealth("stopped", "shutdown_incomplete");
+        throw error;
+      }
+    })();
+    return shutdownPromise;
+  };
+
+  return {
+    logger,
+    worker,
+    jobQueue,
+    shutdown,
+    refreshHealth,
+  };
+}
+
+export type WorkerRuntime = Awaited<ReturnType<typeof createWorkerRuntime>>;

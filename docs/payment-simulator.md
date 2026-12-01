@@ -30,6 +30,10 @@ Deterministic fictional fees use `30 + floor(amount * 2.9%)` minor units and are
 simulated. Simulator payments are stored with `provider = local_simulator` and must never be
 treated as real financial transfers or Stripe test-mode charges.
 
+Authoritative simulator checkout state remains in PostgreSQL. Ephemeral multi-instance scenario
+coordination (next-create failure flags and last signed event metadata) uses Redis keys with TTLs
+so API and worker instances remain consistent without moving financial records into Redis.
+
 ## Webhook boundary
 
 Simulator webhooks use the `flowledger-simulator-signature` header and an HMAC over

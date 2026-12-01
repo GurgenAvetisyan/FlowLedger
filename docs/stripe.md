@@ -88,11 +88,14 @@ Recovery rules:
 - after Stripe’s roughly 24-hour idempotency retention window, FlowLedger does not blindly recreate
   a payable session
 
-Manual recovery is available through:
+Manual recovery remains available through:
 
 ```bash
 pnpm --filter @flowledger/api stripe:reconcile -- <checkout-session-uuid>
 ```
+
+Automatic recovery also runs through BullMQ reconciliation and provider-recovery jobs. See
+[background-jobs.md](background-jobs.md).
 
 ## Webhook authentication boundary
 

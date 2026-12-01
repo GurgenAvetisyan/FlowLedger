@@ -39,4 +39,6 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 COPY --from=build --chown=node:node /prod/api ./
 USER node
 EXPOSE 3001
+# Default process is the HTTP API. Background workers reuse this image with:
+#   command: ["node", "dist/worker.js"]
 CMD ["node", "dist/server.js"]

@@ -5,10 +5,11 @@
 The implemented server-side domains are identity, server-side sessions, CSRF protection, login
 rate limiting, users, merchants, merchant memberships, payment records, merchant analytics,
 payment links, public checkout initiation, a default local payment simulator, optional Stripe
-test-mode Checkout, and signed provider webhook reconciliation. Cryptocurrency operations, Stripe
-Connect, live-mode payments, refunds/payouts, and AI analysis require separately approved domain
-designs. Propose architecture changes before implementing them and preserve the modular-monolith
-boundary.
+test-mode Checkout, signed provider webhook reconciliation, and Redis-backed BullMQ background
+workers for payment reconciliation, checkout expiration, fee synchronization, and provider
+recovery. Cryptocurrency operations, Stripe Connect, live-mode payments, refunds/payouts, and AI
+analysis require separately approved domain designs. Propose architecture changes before
+implementing them and preserve the modular-monolith boundary.
 
 ## Engineering expectations
 

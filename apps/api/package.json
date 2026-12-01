@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:worker": "tsx watch src/worker.ts",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "pnpm clean && tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "start:worker": "node dist/worker.js",
     "lint": "eslint src drizzle.config.ts --max-warnings=0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run src --exclude '**/integration/**'",
@@ -15,11 +17,16 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed:sandbox": "tsx src/db/seed-sandbox.ts",
-    "stripe:reconcile": "tsx src/reconcile-stripe-checkout.ts"
+    "stripe:reconcile": "tsx src/reconcile-stripe-checkout.ts",
+    "jobs:status": "tsx src/jobs-cli.ts status",
+    "jobs:failed": "tsx src/jobs-cli.ts failed",
+    "jobs:retry": "tsx src/jobs-cli.ts retry",
+    "jobs:health": "tsx src/jobs-cli.ts health"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",
     "@node-rs/argon2": "2.2.2",
+    "bullmq": "6.7.10",
     "cors": "2.8.5",
     "csrf-sync": "4.2.1",
     "dotenv": "16.4.7",
@@ -27,6 +34,7 @@
     "express": "4.22.3",
     "express-session": "1.19.0",
     "helmet": "8.0.0",
+    "ioredis": "5.8.2",
     "pg": "8.13.1",
     "pino": "9.6.0",
     "pino-http": "10.4.0",

@@ -175,8 +175,13 @@ pnpm --filter @flowledger/api db:generate
 pnpm --filter @flowledger/api db:migrate
 ```
 
+Indexes on `checkout_sessions(status, expires_at)` and
+`payments(status, fee_status, updated_at)` support bounded background discovery for expiration and
+pending-fee synchronization. Recoverable provider operations continue to use
+`payment_provider_sessions(status, updated_at)` and `webhook_events(outcome, last_attempt_at)`.
+
 Generation is a development action. Migration is an explicit release/development action and is
-never part of API startup. Inside Docker, apply committed migrations with:
+never part of API or worker startup. Inside Docker, apply committed migrations with:
 
 ```sh
 docker compose --profile tools run --rm migrate

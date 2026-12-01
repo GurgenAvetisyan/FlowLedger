@@ -36,12 +36,15 @@ and ping operations, readiness checks, and shutdown all use bounded deadlines. R
 with capped exponential backoff and exposes explicit connection state. Shutdown is idempotent,
 stops accepting requests, and then closes infrastructure clients.
 
-Compose publishes web and API on `127.0.0.1` by default. PostgreSQL and Redis are available solely
-on the internal network and persist data in named volumes. Values in `.env.example` and the Compose
-session-secret fallback are development defaults, not production secrets. `TRUST_PROXY=false` is
-the default; deployments must set the exact trusted proxy topology and use HTTPS. Application
-containers run as non-root, drop Linux capabilities, and enable `no-new-privileges`. The migration
-image target is invoked explicitly with `docker compose --profile tools run --rm migrate`;
+Compose publishes web and API on `127.0.0.1` by default and runs an internal BullMQ worker that
+reuses the API image. PostgreSQL and Redis are available solely on the internal network and persist
+data in named volumes. Redis is shared by sessions, rate limits, and BullMQ with separate key
+namespaces; PostgreSQL remains authoritative for financial state. Values in `.env.example` and the
+Compose session-secret fallback are development defaults, not production secrets.
+`TRUST_PROXY=false` is the default; deployments must set the exact trusted proxy topology and use
+HTTPS. Application containers run as non-root, drop Linux capabilities, and enable
+`no-new-privileges`. The migration image target is invoked explicitly with
+`docker compose --profile tools run --rm migrate`;
 application startup never applies schema changes.
 
 ## Data and security invariants

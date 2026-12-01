@@ -34,6 +34,8 @@ Supported statuses are `pending`, `processing`, `succeeded`, `failed`, and `expi
 - `succeeded` and `failed` are terminal for ordinary application transitions.
 - Provider reconciliation may advance an `expired` pending checkout to `succeeded` when Stripe
   later confirms payment, so local timeout never discards authoritative provider success.
+- Background workers perform bounded reconciliation sweeps, fee synchronization, and checkout
+  expiration discovery. See [background-jobs.md](background-jobs.md).
 
 An internal transition locks the payment row, verifies the current state, performs a conditional
 update, and appends a `status_changed` event in one database transaction. Concurrent terminal

@@ -24,11 +24,14 @@ checks for browser mutations, bounded bodies, PostgreSQL idempotency, and saniti
 status responses protect the public boundary. Link and checkout tokens, idempotency keys, and
 customer email are redacted from logs.
 
-PostgreSQL and Redis are internal-only in Compose and retain data in named volumes. Web and API
+PostgreSQL and Redis are internal-only in Compose and retain data in named volumes. Redis uses
+`maxmemory-policy=noeviction` so BullMQ keys are not evicted under memory pressure. Web and API
 ports bind to `127.0.0.1` by default; changing `WEB_HOST` or `API_HOST` can expose them and requires
-an intentional network review. The Compose session secret and database password are development
-values only. Production would require externally managed random secrets, encrypted transport,
-restricted network policy, backups, and a tested response process.
+an intentional network review. The worker publishes no ports. Background jobs contain internal
+identifiers only; credentials, public tokens, webhook signatures, and customer emails are excluded
+from Redis payloads and log redaction remains in force. The Compose session secret and database
+password are development values only. Production would require externally managed random secrets,
+encrypted transport, restricted network policy, backups, and a tested response process.
 
 ## Authorization and tenant isolation
 

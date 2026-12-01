@@ -179,6 +179,7 @@ export const payments = pgTable(
       table.succeededAt,
     ),
     index("payments_merchant_amount_id_idx").on(table.merchantId, table.amountMinor, table.id),
+    index("payments_status_fee_updated_idx").on(table.status, table.feeStatus, table.updatedAt),
   ],
 );
 
@@ -328,6 +329,7 @@ export const checkoutSessions = pgTable(
       table.id,
     ),
     index("checkout_sessions_merchant_created_idx").on(table.merchantId, table.createdAt),
+    index("checkout_sessions_status_expires_idx").on(table.status, table.expiresAt),
     uniqueIndex("checkout_sessions_id_payment_merchant_unique").on(
       table.id,
       table.paymentId,

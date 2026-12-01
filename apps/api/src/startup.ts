@@ -15,6 +15,10 @@ import { CheckoutRateLimiter } from "./modules/payment-links/rate-limit.js";
 import { DrizzlePaymentLinkRepository } from "./modules/payment-links/repository.js";
 import { configurePaymentLinkRoutes } from "./modules/payment-links/routes.js";
 import { configureSimulatorRoutes } from "./modules/payment-providers/simulator/routes.js";
+import {
+  createNodeRedisKeyValueStore,
+  SimulatorCoordinationStore,
+} from "./modules/payment-providers/simulator/coordination.js";
 import { LocalPaymentSimulator } from "./modules/payment-providers/simulator/provider.js";
 import { StripeCheckoutProvider } from "./modules/payment-providers/stripe/provider.js";
 import { configureStripeWebhookRoute } from "./modules/payment-providers/stripe/webhook-route.js";
@@ -23,7 +27,7 @@ import { ProviderWebhookService } from "./modules/payment-providers/webhook-serv
 import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
 import { configurePaymentRoutes } from "./modules/payments/routes.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
-import { createRedis } from "./redis/client.js";
+import { createRedis, type RedisClientLike } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
 
 function simulatorWebhookSecret(config: AppConfig): string {
@@ -36,6 +40,7 @@ function simulatorWebhookSecret(config: AppConfig): string {
 export function createCheckoutProvider(
   config: AppConfig,
   database: ReturnType<typeof createDatabase>["db"],
+  coordination?: SimulatorCoordinationStore,
 ): { provider: CheckoutProvider; simulator?: LocalPaymentSimulator } {
   if (config.PAYMENT_PROVIDER === "stripe") {
     return {
@@ -54,8 +59,15 @@ export function createCheckoutProvider(
     publicAppUrl: config.PUBLIC_APP_URL!,
     webhookSecret: simulatorWebhookSecret(config),
     webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+    coordination,
   });
   return { provider: simulator, simulator };
+}
+
+export function createSimulatorCoordination(
+  redisClient: RedisClientLike,
+): SimulatorCoordinationStore {
+  return new SimulatorCoordinationStore(createNodeRedisKeyValueStore(redisClient));
 }
 
 export function createProductionRuntime(config: AppConfig) {
@@ -76,7 +88,12 @@ export function createProductionRuntime(config: AppConfig) {
   const authRepository = new DrizzleAuthRepository(database.db);
   const merchantRepository = new DrizzleMerchantRepository(database.db);
   const paymentRepository = new DrizzlePaymentRepository(database.db);
-  const { provider: checkoutProvider, simulator } = createCheckoutProvider(config, database.db);
+  const simulatorCoordination = createSimulatorCoordination(redis.client);
+  const { provider: checkoutProvider, simulator } = createCheckoutProvider(
+    config,
+    database.db,
+    simulatorCoordination,
+  );
   const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db, checkoutProvider);
   const webhookService = new ProviderWebhookService(database.db, checkoutProvider);
   const sessionStore = new BoundedRedisSessionStore(

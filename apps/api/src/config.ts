@@ -113,6 +113,33 @@ const envSchema = z
     STRIPE_NETWORK_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
     STRIPE_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(30).max(600).default(300),
     SIMULATOR_WEBHOOK_SECRET: optionalString(z.string().min(32)),
+    JOB_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(2),
+    JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(25),
+    JOB_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+    JOB_BACKOFF_MS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
+    JOB_PRODUCER_TIMEOUT_MS: duration(1_000),
+    JOB_RECONCILE_SWEEP_EVERY_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(15 * 60 * 1_000)
+      .default(60_000),
+    JOB_CHECKOUT_EXPIRE_EVERY_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(15 * 60 * 1_000)
+      .default(60_000),
+    JOB_FEE_SYNC_EVERY_MS: z.coerce
+      .number()
+      .int()
+      .min(30_000)
+      .max(60 * 60 * 1_000)
+      .default(300_000),
+    JOB_REMOVE_ON_COMPLETE: z.coerce.number().int().min(10).max(5_000).default(100),
+    JOB_REMOVE_ON_FAIL: z.coerce.number().int().min(10).max(5_000).default(500),
+    JOB_LOCK_DURATION_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
+    JOB_STALLED_INTERVAL_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
     PUBLIC_APP_URL: optionalString(
       z
         .string()

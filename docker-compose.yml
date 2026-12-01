@@ -55,6 +55,16 @@ services:
       STRIPE_REQUEST_TIMEOUT_MS: ${STRIPE_REQUEST_TIMEOUT_MS:-10000}
       STRIPE_NETWORK_RETRIES: ${STRIPE_NETWORK_RETRIES:-1}
       STRIPE_WEBHOOK_TOLERANCE_SECONDS: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:-300}
+      JOB_WORKER_CONCURRENCY: ${JOB_WORKER_CONCURRENCY:-2}
+      JOB_BATCH_SIZE: ${JOB_BATCH_SIZE:-25}
+      JOB_ATTEMPTS: ${JOB_ATTEMPTS:-5}
+      JOB_BACKOFF_MS: ${JOB_BACKOFF_MS:-5000}
+      JOB_PRODUCER_TIMEOUT_MS: ${JOB_PRODUCER_TIMEOUT_MS:-1000}
+      JOB_RECONCILE_SWEEP_EVERY_MS: ${JOB_RECONCILE_SWEEP_EVERY_MS:-60000}
+      JOB_CHECKOUT_EXPIRE_EVERY_MS: ${JOB_CHECKOUT_EXPIRE_EVERY_MS:-60000}
+      JOB_FEE_SYNC_EVERY_MS: ${JOB_FEE_SYNC_EVERY_MS:-300000}
+      JOB_REMOVE_ON_COMPLETE: ${JOB_REMOVE_ON_COMPLETE:-100}
+      JOB_REMOVE_ON_FAIL: ${JOB_REMOVE_ON_FAIL:-500}
       DATABASE_URL: postgresql://${POSTGRES_USER:-flowledger}:${POSTGRES_PASSWORD:-flowledger_dev}@postgres:5432/${POSTGRES_DB:-flowledger}
       REDIS_URL: redis://redis:6379
     ports:
@@ -74,6 +84,67 @@ services:
       timeout: 3s
       retries: 5
     networks: [edge, internal]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: development
+    environment:
+      NODE_ENV: development
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SESSION_SECRET: ${SESSION_SECRET:-development-only-session-secret-change-me}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:4173}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-simulator}
+      SIMULATOR_WEBHOOK_SECRET: ${SIMULATOR_WEBHOOK_SECRET:-}
+      STRIPE_ENABLED: ${STRIPE_ENABLED:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_ACCOUNT_ID: ${STRIPE_ACCOUNT_ID:-}
+      STRIPE_REQUEST_TIMEOUT_MS: ${STRIPE_REQUEST_TIMEOUT_MS:-10000}
+      STRIPE_NETWORK_RETRIES: ${STRIPE_NETWORK_RETRIES:-1}
+      STRIPE_WEBHOOK_TOLERANCE_SECONDS: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:-300}
+      JOB_WORKER_CONCURRENCY: ${JOB_WORKER_CONCURRENCY:-2}
+      JOB_BATCH_SIZE: ${JOB_BATCH_SIZE:-25}
+      JOB_ATTEMPTS: ${JOB_ATTEMPTS:-5}
+      JOB_BACKOFF_MS: ${JOB_BACKOFF_MS:-5000}
+      JOB_PRODUCER_TIMEOUT_MS: ${JOB_PRODUCER_TIMEOUT_MS:-1000}
+      JOB_RECONCILE_SWEEP_EVERY_MS: ${JOB_RECONCILE_SWEEP_EVERY_MS:-60000}
+      JOB_CHECKOUT_EXPIRE_EVERY_MS: ${JOB_CHECKOUT_EXPIRE_EVERY_MS:-60000}
+      JOB_FEE_SYNC_EVERY_MS: ${JOB_FEE_SYNC_EVERY_MS:-300000}
+      JOB_REMOVE_ON_COMPLETE: ${JOB_REMOVE_ON_COMPLETE:-100}
+      JOB_REMOVE_ON_FAIL: ${JOB_REMOVE_ON_FAIL:-500}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
+      WORKER_HEALTH_FILE: /tmp/flowledger/worker-health.json
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flowledger}:${POSTGRES_PASSWORD:-flowledger_dev}@postgres:5432/${POSTGRES_DB:-flowledger}
+      REDIS_URL: redis://redis:6379
+    command: ["pnpm", "--filter", "@flowledger/api", "dev:worker"]
+    volumes:
+      - ./apps/api/src:/workspace/apps/api/src
+      - ./apps/api/drizzle:/workspace/apps/api/drizzle
+      - ./packages/shared/src:/workspace/packages/shared/src
+    depends_on:
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const fs=require('fs');const p=process.env.WORKER_HEALTH_FILE||'/tmp/flowledger/worker-health.json';const h=JSON.parse(fs.readFileSync(p,'utf8'));if(h.status!=='ready'&&h.status!=='draining')process.exit(1);const age=Date.now()-Date.parse(h.updatedAt);if(!Number.isFinite(age)||age>30000)process.exit(1);if(!Number.isInteger(h.pid)||h.pid<=0)process.exit(1);try{process.kill(h.pid,0);}catch{process.exit(1);}",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    stop_grace_period: 20s
+    networks: [internal]
     init: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -113,7 +184,7 @@ services:
 
   redis:
     image: redis:8.2.11-alpine3.22
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis_data:/data
     healthcheck:

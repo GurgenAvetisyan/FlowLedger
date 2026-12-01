@@ -12,12 +12,18 @@ import {
   DrizzlePaymentLinkRepository,
 } from "../modules/payment-links/repository.js";
 import {
+  createNodeRedisKeyValueStore,
+  SimulatorCoordinationStore,
+} from "../modules/payment-providers/simulator/coordination.js";
+import {
   LocalPaymentSimulator,
   simulatedFeeMinor,
 } from "../modules/payment-providers/simulator/provider.js";
 import { configureSimulatorRoutes } from "../modules/payment-providers/simulator/routes.js";
 import { configureStripeWebhookRoute } from "../modules/payment-providers/stripe/webhook-route.js";
 import { ProviderWebhookService } from "../modules/payment-providers/webhook-service.js";
+import { createRedis } from "../redis/client.js";
+import { createLogger } from "../logger.js";
 import { assertIsolatedIntegrationTargets } from "../testing/integration-safety.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -30,8 +36,25 @@ assertIsolatedIntegrationTargets(databaseUrl, redisUrl);
 
 const pool = new pg.Pool({ connectionString: databaseUrl });
 const database = drizzle(pool, { schema });
+const redis = createRedis(redisUrl, {
+  connectTimeoutMs: 2_000,
+  pingTimeoutMs: 1_000,
+  reconnectMaxAttempts: 2,
+  reconnectBaseDelayMs: 50,
+  reconnectMaxDelayMs: 200,
+  logger: createLogger("silent"),
+});
+const coordination = new SimulatorCoordinationStore(createNodeRedisKeyValueStore(redis.client));
 const PUBLIC_APP_URL = "http://localhost:4173";
 const WEBHOOK_SECRET = "simulator-webhook-secret-with-32-chars-min";
+
+function createSimulator() {
+  return new LocalPaymentSimulator(database, {
+    publicAppUrl: PUBLIC_APP_URL,
+    webhookSecret: WEBHOOK_SECRET,
+    coordination,
+  });
+}
 
 async function createLinkTenant() {
   const user = await pool.query<{ id: string }>(
@@ -73,6 +96,7 @@ async function createLinkTenant() {
 
 describe("Local payment simulator real infrastructure", () => {
   beforeAll(async () => {
+    await redis.connect();
     await pool.query("drop schema if exists public cascade; create schema public");
     const migrationsDirectory = new URL("../../drizzle/", import.meta.url);
     const migrations = (await readdir(migrationsDirectory))
@@ -85,15 +109,13 @@ describe("Local payment simulator real infrastructure", () => {
   });
 
   afterAll(async () => {
+    await redis.close();
     await pool.end();
   });
 
   it("creates successful simulated payments with deterministic fees and revenue updates", async () => {
     const tenant = await createLinkTenant();
-    const simulator = new LocalPaymentSimulator(database, {
-      publicAppUrl: PUBLIC_APP_URL,
-      webhookSecret: WEBHOOK_SECRET,
-    });
+    const simulator = createSimulator();
     const repository = new DrizzlePaymentLinkRepository(database, simulator);
     const webhooks = new ProviderWebhookService(database, simulator);
     const created = await repository.initiateCheckout(tenant.token, {
@@ -133,10 +155,7 @@ describe("Local payment simulator real infrastructure", () => {
   });
 
   it("supports failed, pending, expired, duplicate, and out-of-order deliveries", async () => {
-    const simulator = new LocalPaymentSimulator(database, {
-      publicAppUrl: PUBLIC_APP_URL,
-      webhookSecret: WEBHOOK_SECRET,
-    });
+    const simulator = createSimulator();
     const repository = new DrizzlePaymentLinkRepository(database, simulator);
     const webhooks = new ProviderWebhookService(database, simulator);
 
@@ -246,10 +265,7 @@ describe("Local payment simulator real infrastructure", () => {
   });
 
   it("rejects invalid simulator signatures and keeps simulator routes off in Stripe mode", async () => {
-    const simulator = new LocalPaymentSimulator(database, {
-      publicAppUrl: PUBLIC_APP_URL,
-      webhookSecret: WEBHOOK_SECRET,
-    });
+    const simulator = createSimulator();
     const payload = Buffer.from(
       JSON.stringify({
         id: "evt_sim_invalid",
@@ -323,10 +339,7 @@ describe("Local payment simulator real infrastructure", () => {
 
   it("handles concurrent checkout requests idempotently", async () => {
     const tenant = await createLinkTenant();
-    const simulator = new LocalPaymentSimulator(database, {
-      publicAppUrl: PUBLIC_APP_URL,
-      webhookSecret: WEBHOOK_SECRET,
-    });
+    const simulator = createSimulator();
     const repository = new DrizzlePaymentLinkRepository(database, simulator);
     const requestBody = {
       idempotencyKey: randomUUID(),
