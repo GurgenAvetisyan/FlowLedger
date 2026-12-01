@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { Contract, ContractFactory, JsonRpcProvider, Wallet, toBeHex } from "ethers";
+import {
+  Contract,
+  ContractFactory,
+  JsonRpcProvider,
+  Wallet,
+  getCreateAddress,
+  toBeHex,
+} from "ethers";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -835,11 +842,39 @@ describe("local crypto checkout real infrastructure", () => {
       throw new Error("missing genesis");
     }
 
+    // Independent deployments always receive distinct immutable on-chain identities.
     expect(isolatedConfig.chainInstanceId).not.toBe(chainInstanceId);
-    expect(isolatedConfig.tokenAddress).not.toBe(tokenAddress);
 
-    // Explicit same-genesis case: two controlled deployments on one chain share genesis hash
-    // and chain id, yet must receive distinct application identities and register together.
+    // CREATE addresses depend only on deployer + nonce. Independent chains that deploy with
+    // the same Anvil account and nonce therefore share a token address while remaining
+    // distinguishable by deploymentIdentity. Do not require addresses to differ.
+    const canonicalCreateAddress = getCreateAddress({
+      from: normalizeAddress(funder.address),
+      nonce: 0,
+    });
+    const primaryIsNonceZeroCreate = tokenAddress === canonicalCreateAddress;
+    const isolatedIsNonceZeroCreate = isolatedConfig.tokenAddress === canonicalCreateAddress;
+    if (primaryIsNonceZeroCreate && isolatedIsNonceZeroCreate) {
+      expect(isolatedConfig.tokenAddress).toBe(tokenAddress);
+      expect(isolatedConfig.chainInstanceId).not.toBe(chainInstanceId);
+    }
+
+    // When CI-equivalent Anvils share a genesis hash, identity isolation must still hold
+    // even if the CREATE addresses also collide.
+    if (primaryGenesis.hash === isolatedGenesis.hash) {
+      expect(isolatedConfig.chainInstanceId).not.toBe(chainInstanceId);
+      if (isolatedConfig.tokenAddress === tokenAddress) {
+        const colliding = await database
+          .select()
+          .from(schema.cryptoChainDeployments)
+          .where(eq(schema.cryptoChainDeployments.tokenAddress, tokenAddress));
+        expect(colliding.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(colliding.map((row) => row.chainInstanceId)).size).toBe(colliding.length);
+      }
+    }
+
+    // Deterministic same-genesis case on one chain: two controlled deployments share genesis
+    // and chain id, yet receive distinct identities and both register in PostgreSQL.
     const artifact = await loadArtifact();
     const twin = await deployMockUsdc(funder, artifact);
     expect(twin.chainInstanceId).not.toBe(chainInstanceId);
@@ -856,6 +891,16 @@ describe("local crypto checkout real infrastructure", () => {
     expect(deployments.length).toBeGreaterThanOrEqual(3);
     expect(new Set(deployments.map((row) => row.chainInstanceId)).size).toBe(deployments.length);
 
+    const primaryRow = deployments.find((row) => row.chainInstanceId === chainInstanceId);
+    const isolatedRow = deployments.find(
+      (row) => row.chainInstanceId === isolatedConfig.chainInstanceId,
+    );
+    expect(primaryRow).toBeDefined();
+    expect(isolatedRow).toBeDefined();
+    expect(primaryRow!.tokenAddress).toBe(tokenAddress);
+    expect(isolatedRow!.tokenAddress).toBe(isolatedConfig.tokenAddress);
+    expect(primaryRow!.chainInstanceId).not.toBe(isolatedRow!.chainInstanceId);
+
     const onChainPrimary = await readOnChainChainInstanceId(rpc, tokenAddress);
     const onChainTwin = await readOnChainChainInstanceId(rpc, twin.tokenAddress);
     const onChainIsolated = await readOnChainChainInstanceId(
@@ -866,6 +911,7 @@ describe("local crypto checkout real infrastructure", () => {
     expect(onChainTwin).toBe(twin.chainInstanceId);
     expect(onChainIsolated).toBe(isolatedConfig.chainInstanceId);
     expect(onChainPrimary).not.toBe(onChainTwin);
+    expect(onChainPrimary).not.toBe(onChainIsolated);
   }, 60_000);
 
   it("preserves on-chain identity across ordinary process restart", async () => {
