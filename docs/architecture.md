@@ -4,19 +4,20 @@
 
 FlowLedger is a modular-monolith demonstration of a secure merchant workspace. Its implemented
 server-side domains are identity, authentication, users, merchants, merchant memberships, sandbox
-payments, payment status history, and merchant analytics. External payment processing,
-cryptocurrency, AI, and general-ledger accounting are planned product areas rather than current
-capabilities. FlowLedger is not a production-ready financial platform. New modules and
-architecture changes require explicit approval and documentation before implementation.
+payments, payment status history, merchant analytics, payment links, and pending public sandbox
+checkout initiation. External payment processing, payment-provider events, cryptocurrency, AI,
+and general-ledger accounting are planned product areas rather than current capabilities.
+FlowLedger is not a production-ready financial platform. New modules and architecture changes
+require explicit approval and documentation before implementation.
 
 ## Workspace boundaries
 
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
 - `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
-  modules. Its `auth`, `users`, `merchants`, and `payments` modules own the implemented server-side
-  domains. App initialization is separate from the process entrypoint so dependencies can be
-  injected in tests.
+  modules. Its `auth`, `users`, `merchants`, `payments`, and `payment-links` modules own the
+  implemented server-side domains. App initialization is separate from the process entrypoint so
+  dependencies can be injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
@@ -58,9 +59,16 @@ Every merchant-owned record must carry an immutable merchant boundary and every 
 operation must scope by merchant. Merchant and payment reads join through `merchant_members`, scope
 by the authenticated user, and require an active merchant. IDs alone are not authorization.
 Cross-merchant access is denied as not-found to avoid existence disclosure. Database policies may
-supplement, but never replace, application authorization. See [database.md](database.md),
-[payments.md](payments.md), [analytics.md](analytics.md), [authentication.md](authentication.md),
-and [security.md](security.md).
+supplement, but never replace, application authorization.
+
+Payment-link management is an authenticated merchant boundary. Public link reads and checkout
+initiation form a separate narrow boundary: opaque link tokens select fixed server-owned terms,
+opaque checkout tokens expose only status, and PostgreSQL transactions provide idempotency and
+deactivation concurrency guarantees. A public checkout creates a pending sandbox payment; only a
+future verified provider integration may complete it. See [database.md](database.md),
+[payments.md](payments.md), [payment-links.md](payment-links.md),
+[analytics.md](analytics.md), [authentication.md](authentication.md), and
+[security.md](security.md).
 
 ## Testing strategy
 

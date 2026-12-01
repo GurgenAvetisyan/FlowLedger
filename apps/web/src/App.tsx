@@ -5,11 +5,15 @@ import { ProtectedRoute, PublicOnlyRoute, SessionLoading } from "@/lib/auth";
 const LoginPage = lazy(() => import("@/pages/login-page"));
 const RegisterPage = lazy(() => import("@/pages/register-page"));
 const ProtectedApp = lazy(() => import("@/protected-app"));
+const PublicCheckoutPage = lazy(() => import("@/pages/public-checkout-page"));
+const CheckoutStatusPage = lazy(() => import("@/pages/checkout-status-page"));
 
 export function App() {
   return (
     <Suspense fallback={<SessionLoading />}>
       <Routes>
+        <Route path="/pay/:token" element={<PublicCheckoutPage />} />
+        <Route path="/checkout/:token/status" element={<CheckoutStatusPage />} />
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />

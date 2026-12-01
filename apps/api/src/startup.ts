@@ -10,6 +10,9 @@ import { LoginRateLimiter } from "./modules/auth/rate-limit.js";
 import { BoundedRedisSessionStore } from "./modules/auth/session-store.js";
 import { configureMerchantRoutes } from "./modules/merchants/routes.js";
 import { DrizzleMerchantRepository } from "./modules/merchants/repository.js";
+import { CheckoutRateLimiter } from "./modules/payment-links/rate-limit.js";
+import { DrizzlePaymentLinkRepository } from "./modules/payment-links/repository.js";
+import { configurePaymentLinkRoutes } from "./modules/payment-links/routes.js";
 import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
 import { configurePaymentRoutes } from "./modules/payments/routes.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
@@ -34,6 +37,7 @@ export function createProductionRuntime(config: AppConfig) {
   const authRepository = new DrizzleAuthRepository(database.db);
   const merchantRepository = new DrizzleMerchantRepository(database.db);
   const paymentRepository = new DrizzlePaymentRepository(database.db);
+  const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db);
   const sessionStore = new BoundedRedisSessionStore(
     redis.client,
     "flowledger:session:",
@@ -49,6 +53,13 @@ export function createProductionRuntime(config: AppConfig) {
     config.REDIS_OPERATION_TIMEOUT_MS,
   );
   const allowedOrigins = new Set(config.CORS_ORIGINS);
+  const checkoutRateLimiter = new CheckoutRateLimiter(
+    redis.client,
+    config.SESSION_SECRET,
+    config.CHECKOUT_RATE_LIMIT_WINDOW_MS,
+    config.CHECKOUT_RATE_LIMIT_MAX,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+  );
   const app = createApp({
     readiness: { postgres: database.check, redis: redis.check },
     logger,
@@ -76,6 +87,12 @@ export function createProductionRuntime(config: AppConfig) {
       });
       configureMerchantRoutes(router, merchantRepository);
       configurePaymentRoutes(router, paymentRepository);
+      configurePaymentLinkRoutes(router, {
+        repository: paymentLinkRepository,
+        rateLimiter: checkoutRateLimiter,
+        csrf,
+        allowedOrigins,
+      });
     },
   });
 

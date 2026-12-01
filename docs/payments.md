@@ -1,8 +1,8 @@
 # Payments
 
-FlowLedger stores fictional sandbox payments as a domain foundation for merchant analytics and
-transaction inspection. It does not create, capture, refund, settle, or externally process
-payments.
+FlowLedger stores fictional sandbox payments as a domain foundation for merchant analytics,
+transaction inspection, and pending public checkout initiation. It does not capture, refund,
+settle, or externally process payments.
 
 ## Data model and monetary precision
 
@@ -17,6 +17,12 @@ Database checks require a positive amount, a nonnegative fee no greater than the
 currency/reference/provider shapes, and a completion timestamp exactly when status is `succeeded`.
 No card number, CVV, private key, provider secret, or payment credential is stored.
 
+Payment-link checkout creates a payment with method `unselected`, provider
+`sandbox_checkout`, zero fees, and status `pending`. This record appears in the authorized
+merchant transaction list but does not contribute to gross or net revenue. A future verified
+provider event must select the actual payment method and drive any status transition; browser
+navigation and checkout initiation cannot mark a payment successful.
+
 ## Status transitions
 
 Supported statuses are `pending`, `processing`, `succeeded`, `failed`, and `expired`.
@@ -28,7 +34,8 @@ Supported statuses are `pending`, `processing`, `succeeded`, `failed`, and `expi
 An internal transition locks the payment row, verifies the current state, performs a conditional
 update, and appends a `status_changed` event in one database transaction. Concurrent terminal
 transitions are serialized; only the first valid transition can commit. Public mutation endpoints
-are intentionally absent.
+are intentionally absent. Public checkout initiation is the sole public payment-creation path and
+always uses the server-owned payment-link terms described in [payment-links.md](payment-links.md).
 
 ## Read APIs
 

@@ -43,6 +43,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:4173}
       SESSION_SECRET: ${SESSION_SECRET:-development-only-session-secret-change-me}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      CHECKOUT_RATE_LIMIT_WINDOW_MS: ${CHECKOUT_RATE_LIMIT_WINDOW_MS:-60000}
+      CHECKOUT_RATE_LIMIT_MAX: ${CHECKOUT_RATE_LIMIT_MAX:-60}
       DATABASE_URL: postgresql://${POSTGRES_USER:-flowledger}:${POSTGRES_PASSWORD:-flowledger_dev}@postgres:5432/${POSTGRES_DB:-flowledger}
       REDIS_URL: redis://redis:6379
     ports:

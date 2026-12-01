@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   check,
   bigint,
+  foreignKey,
   index,
   pgEnum,
   pgTable,
@@ -21,8 +22,15 @@ export const paymentStatus = pgEnum("payment_status", [
   "failed",
   "expired",
 ]);
-export const paymentMethod = pgEnum("payment_method", ["card", "bank_transfer", "crypto"]);
+export const paymentMethod = pgEnum("payment_method", [
+  "card",
+  "bank_transfer",
+  "crypto",
+  "unselected",
+]);
 export const paymentEventType = pgEnum("payment_event_type", ["created", "status_changed"]);
+export const paymentLinkStatus = pgEnum("payment_link_status", ["active", "deactivated"]);
+export const checkoutSessionStatus = pgEnum("checkout_session_status", ["pending", "expired"]);
 
 export const users = pgTable(
   "users",
@@ -109,6 +117,12 @@ export const payments = pgTable(
   },
   (table) => [
     uniqueIndex("payments_reference_unique").on(table.reference),
+    uniqueIndex("payments_id_merchant_amount_currency_unique").on(
+      table.id,
+      table.merchantId,
+      table.amountMinor,
+      table.currency,
+    ),
     check("payments_reference_valid", sql`${table.reference} ~ '^pay_[A-Za-z0-9_]{8,56}$'`),
     check("payments_amount_positive", sql`${table.amountMinor} > 0`),
     check("payments_fee_nonnegative", sql`${table.feeMinor} >= 0`),
@@ -160,5 +174,133 @@ export const paymentEvents = pgTable(
       sql`(${table.eventType} = 'created' and ${table.previousStatus} is null) or (${table.eventType} = 'status_changed' and ${table.previousStatus} is not null and ${table.previousStatus} <> ${table.newStatus})`,
     ),
     index("payment_events_payment_created_id_idx").on(table.paymentId, table.createdAt, table.id),
+  ],
+);
+
+export const paymentLinks = pgTable(
+  "payment_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    reference: text("reference").notNull(),
+    publicToken: text("public_token").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    currency: text("currency").notNull().default("USD"),
+    status: paymentLinkStatus("status").notNull().default("active"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("payment_links_reference_unique").on(table.reference),
+    uniqueIndex("payment_links_public_token_unique").on(table.publicToken),
+    uniqueIndex("payment_links_id_merchant_amount_currency_unique").on(
+      table.id,
+      table.merchantId,
+      table.amountMinor,
+      table.currency,
+    ),
+    check("payment_links_reference_valid", sql`${table.reference} ~ '^plink_[a-f0-9]{24}$'`),
+    check("payment_links_public_token_valid", sql`${table.publicToken} ~ '^[A-Za-z0-9_-]{32}$'`),
+    check(
+      "payment_links_title_valid",
+      sql`${table.title} = btrim(${table.title}) and length(${table.title}) between 1 and 120`,
+    ),
+    check(
+      "payment_links_description_valid",
+      sql`${table.description} is null or (${table.description} = btrim(${table.description}) and length(${table.description}) between 1 and 500)`,
+    ),
+    check("payment_links_amount_valid", sql`${table.amountMinor} between 100 and 100000000`),
+    check("payment_links_currency_usd", sql`${table.currency} = 'USD'`),
+    check(
+      "payment_links_expiration_valid",
+      sql`${table.expiresAt} is null or ${table.expiresAt} > ${table.createdAt}`,
+    ),
+    check(
+      "payment_links_deactivation_consistent",
+      sql`(${table.status} = 'active' and ${table.deactivatedAt} is null) or (${table.status} = 'deactivated' and ${table.deactivatedAt} is not null)`,
+    ),
+    index("payment_links_merchant_created_id_idx").on(table.merchantId, table.createdAt, table.id),
+    index("payment_links_merchant_status_created_idx").on(
+      table.merchantId,
+      table.status,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const checkoutSessions = pgTable(
+  "checkout_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    paymentLinkId: uuid("payment_link_id").notNull(),
+    merchantId: uuid("merchant_id").notNull(),
+    paymentId: uuid("payment_id").notNull(),
+    publicToken: text("public_token").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestFingerprint: text("request_fingerprint").notNull(),
+    status: checkoutSessionStatus("status").notNull().default("pending"),
+    customerEmail: text("customer_email"),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    currency: text("currency").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("checkout_sessions_payment_unique").on(table.paymentId),
+    uniqueIndex("checkout_sessions_public_token_unique").on(table.publicToken),
+    uniqueIndex("checkout_sessions_link_idempotency_unique").on(
+      table.paymentLinkId,
+      table.idempotencyKey,
+    ),
+    foreignKey({
+      columns: [table.paymentLinkId, table.merchantId, table.amountMinor, table.currency],
+      foreignColumns: [
+        paymentLinks.id,
+        paymentLinks.merchantId,
+        paymentLinks.amountMinor,
+        paymentLinks.currency,
+      ],
+      name: "checkout_sessions_link_snapshot_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.paymentId, table.merchantId, table.amountMinor, table.currency],
+      foreignColumns: [payments.id, payments.merchantId, payments.amountMinor, payments.currency],
+      name: "checkout_sessions_payment_snapshot_fk",
+    }).onDelete("restrict"),
+    check(
+      "checkout_sessions_public_token_valid",
+      sql`${table.publicToken} ~ '^[A-Za-z0-9_-]{32}$'`,
+    ),
+    check(
+      "checkout_sessions_idempotency_key_valid",
+      sql`${table.idempotencyKey} ~ '^[A-Za-z0-9._~-]{16,128}$'`,
+    ),
+    check(
+      "checkout_sessions_fingerprint_valid",
+      sql`${table.requestFingerprint} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "checkout_sessions_customer_email_valid",
+      sql`${table.customerEmail} is null or (${table.customerEmail} = lower(btrim(${table.customerEmail})) and length(${table.customerEmail}) between 3 and 254)`,
+    ),
+    check("checkout_sessions_amount_valid", sql`${table.amountMinor} between 100 and 100000000`),
+    check("checkout_sessions_currency_usd", sql`${table.currency} = 'USD'`),
+    check("checkout_sessions_expiration_valid", sql`${table.expiresAt} > ${table.createdAt}`),
+    index("checkout_sessions_link_created_id_idx").on(
+      table.paymentLinkId,
+      table.createdAt,
+      table.id,
+    ),
+    index("checkout_sessions_merchant_created_idx").on(table.merchantId, table.createdAt),
   ],
 );

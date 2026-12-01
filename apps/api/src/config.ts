@@ -81,6 +81,13 @@ const envSchema = z.object({
     .max(60 * 60 * 1_000)
     .default(15 * 60 * 1_000),
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000).default(10),
+  CHECKOUT_RATE_LIMIT_WINDOW_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(60 * 60 * 1_000)
+    .default(60_000),
+  CHECKOUT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000).default(60),
   READINESS_TIMEOUT_MS: duration(1_000),
   SHUTDOWN_TIMEOUT_MS: duration(10_000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),

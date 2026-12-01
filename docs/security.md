@@ -17,6 +17,13 @@ rotated Redis-backed sessions, synchronizer-token CSRF plus origin and JSON chec
 fixed-window login limits, bounded dependency operations, and non-root hardened containers.
 Dependency audits and Trivy image scans fail CI on unresolved high or critical findings.
 
+Public payment-link reads and checkout operations use a deliberately narrower security model than
+merchant routes. They do not require a merchant session or CSRF token. Opaque random tokens,
+separate Redis-backed HMAC-keyed limits, strict payload and content-type validation, trusted-origin
+checks for browser mutations, bounded bodies, PostgreSQL idempotency, and sanitized no-store
+status responses protect the public boundary. Link and checkout tokens, idempotency keys, and
+customer email are redacted from logs.
+
 PostgreSQL and Redis are internal-only in Compose and retain data in named volumes. Web and API
 ports bind to `127.0.0.1` by default; changing `WEB_HOST` or `API_HOST` can expose them and requires
 an intentional network review. The Compose session secret and database password are development
@@ -31,11 +38,17 @@ disabled user or suspended merchant. A syntactically valid merchant ID that is a
 to another tenant returns `404` to avoid confirming its existence. Invalid input is rejected by
 boundary validation. Dependency failures are sanitized `503` responses.
 
-All current roles—`owner`, `admin`, and `viewer`—may read their memberships, active merchants, and
-authorized merchant payment data. No public payment writes are implemented. Payment repository
-queries include authenticated `userId`, join through `merchant_members`, require an active
-merchant, and constrain payment records by merchant ID. A merchant or payment UUID by itself never
-grants access. Detail and event endpoints each enforce tenant isolation independently.
+All current roles—`owner`, `admin`, and `viewer`—may read their memberships, active merchants,
+authorized merchant payment data, and payment links. Owners and admins may create and deactivate
+links; viewers cannot. Payment repository queries include authenticated `userId`, join through
+`merchant_members`, require an active merchant, and constrain records by merchant ID. A merchant,
+payment, or payment-link UUID by itself never grants access.
+
+The public checkout endpoint derives merchant, amount, currency, and initial pending status only
+from the locked database row. The client cannot choose financial terms. The payment-link token
+exposes no customer-specific state; checkout status requires a separately generated opaque token.
+Checkout creation never implies payment success and does not collect card, bank, wallet, or secret
+material.
 
 ## Operational expectations
 
@@ -59,7 +72,8 @@ management, and operational monitoring/alerting are missing. Production backup/r
 recovery, formal privacy/compliance controls, penetration testing, and incident response are also
 outside the current implementation.
 
-External payment processing, public payment mutation, cryptocurrency operations, and AI analysis
-are not implemented. Dashboard metrics and transaction rows are derived from fictional sandbox
-records and must not be interpreted as processed financial activity. Customer examples are
-fictional; raw provider credentials, card data, and private keys are neither stored nor returned.
+External payment processing, provider callbacks, cryptocurrency operations, and AI analysis are
+not implemented. Public checkout initiation creates only a pending fictional sandbox record.
+Dashboard metrics and transaction rows must not be interpreted as processed financial activity.
+Customer examples are fictional; raw provider credentials, card data, bank credentials, seed
+phrases, and private keys are neither stored nor returned.

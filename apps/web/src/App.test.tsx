@@ -1,10 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type * as FramerMotion from "framer-motion";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ThemeProvider, useTheme } from "./providers/theme-provider";
 import { preloadRoutes } from "./test/preload-routes";
+
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof FramerMotion>();
+  return {
+    ...actual,
+    AnimatePresence: ({ children }: { children: ReactNode }) => children,
+  };
+});
 
 const session = {
   user: {
@@ -107,13 +118,18 @@ describe("authenticated application shell", () => {
   });
 
   it("supports protected navigation and the mobile shell", async () => {
+    const user = userEvent.setup();
     mockAuthenticatedFetch();
     renderApp("/transactions");
     expect(await screen.findByRole("heading", { name: "Transactions" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
-    expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("link", { name: "Customers" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const navigationDialog = await screen.findByRole("dialog", { name: "Navigation" });
+    await user.click(within(navigationDialog).getByRole("link", { name: "Customers" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    });
     expect(await screen.findByRole("heading", { name: "Customers" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Customers" })).toHaveAttribute("aria-current", "page");
   });
 
   it("shows infrastructure failure distinctly from unauthenticated", async () => {

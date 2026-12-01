@@ -27,6 +27,12 @@ export interface CreateAppOptions {
   configureRoutes?: (app: Express) => void;
 }
 
+function sanitizedRequestUrl(url: string | undefined): string | undefined {
+  return url
+    ?.replace(/(\/api\/v1\/public\/payment-links\/)[^/?]+/u, "$1[REDACTED]")
+    .replace(/(\/api\/v1\/public\/checkout\/)[^/?]+/u, "$1[REDACTED]");
+}
+
 async function checkDependency(
   check: () => Promise<void>,
   timeoutMs: number,
@@ -63,7 +69,17 @@ export function createApp({
   const allowedOrigins = new Set(corsOrigins);
 
   app.disable("x-powered-by");
-  app.use(pinoHttp({ logger }));
+  app.use(
+    pinoHttp({
+      logger,
+      serializers: {
+        req: (request) => ({
+          method: request.method,
+          url: sanitizedRequestUrl(request.url),
+        }),
+      },
+    }),
+  );
   app.use(helmet());
   app.use(
     cors({

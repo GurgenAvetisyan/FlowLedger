@@ -29,6 +29,7 @@ const methodLabels: Record<PaymentMethod, string> = {
   card: "Card",
   bank_transfer: "Bank transfer",
   crypto: "Crypto",
+  unselected: "Not selected",
 };
 
 function comparison(value: number | null, noun: string) {

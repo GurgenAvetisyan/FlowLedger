@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import session from "express-session";
 import pg from "pg";
@@ -10,6 +10,8 @@ import * as schema from "../db/schema.js";
 import { DrizzleAuthRepository, isDuplicateEmailError } from "../modules/users/repository.js";
 import { DrizzlePaymentRepository } from "../modules/payments/repository.js";
 import { InvalidPaymentTransitionError } from "../modules/payments/transitions.js";
+import { CheckoutRateLimiter } from "../modules/payment-links/rate-limit.js";
+import { DrizzlePaymentLinkRepository } from "../modules/payment-links/repository.js";
 import { assertIsolatedIntegrationTargets } from "../testing/integration-safety.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -25,11 +27,16 @@ const redis = createClient({ url: redisUrl });
 const database = drizzle(pool, { schema });
 const authRepository = new DrizzleAuthRepository(database);
 const paymentRepository = new DrizzlePaymentRepository(database);
+const paymentLinkRepository = new DrizzlePaymentLinkRepository(database);
 const redisKeys = new Set<string>();
 const migrationUserEmail = "migration-preservation@example.com";
 const migrationMerchantSlug = "migration-preservation";
+const migrationPaymentReference = "pay_migration_preservation";
 
-async function createPaymentTenant(merchantStatus: "active" | "suspended" = "active") {
+async function createPaymentTenant(
+  merchantStatus: "active" | "suspended" = "active",
+  role: "owner" | "admin" | "viewer" = "owner",
+) {
   const user = await pool.query<{ id: string }>(
     "insert into users(email, first_name, last_name, password_hash) values ($1, $2, $3, $4) returning id",
     [`payments-${randomUUID()}@example.com`, "Payment", "Tester", "hash"],
@@ -40,10 +47,11 @@ async function createPaymentTenant(merchantStatus: "active" | "suspended" = "act
   );
   const userId = user.rows[0]!.id;
   const merchantId = merchant.rows[0]!.id;
-  await pool.query(
-    "insert into merchant_members(merchant_id, user_id, role) values ($1, $2, 'owner')",
-    [merchantId, userId],
-  );
+  await pool.query("insert into merchant_members(merchant_id, user_id, role) values ($1, $2, $3)", [
+    merchantId,
+    userId,
+    role,
+  ]);
   return { userId, merchantId };
 }
 
@@ -111,6 +119,19 @@ describe("identity and merchant real infrastructure", () => {
           [migrationMerchantSlug],
         );
       }
+      if (
+        name.startsWith("0001_") &&
+        migrations.some((candidate) => candidate.startsWith("0002_"))
+      ) {
+        await pool.query(
+          `insert into payments
+            (merchant_id, reference, amount_minor, fee_minor, currency, status, payment_method,
+             provider)
+           select id, $1, 1250, 25, 'USD', 'pending', 'card', 'sandbox'
+           from merchants where slug = $2`,
+          [migrationPaymentReference, migrationMerchantSlug],
+        );
+      }
     }
     await redis.connect();
   });
@@ -129,13 +150,14 @@ describe("identity and merchant real infrastructure", () => {
       "select to_regclass('public.users') name",
     );
     expect(table.rows[0]?.name).toBe("users");
-    const preserved = await pool.query<{ users: string; merchants: string }>(
+    const preserved = await pool.query<{ users: string; merchants: string; payments: string }>(
       `select
          (select count(*)::text from users where email = $1) users,
-         (select count(*)::text from merchants where slug = $2) merchants`,
-      [migrationUserEmail, migrationMerchantSlug],
+         (select count(*)::text from merchants where slug = $2) merchants,
+         (select count(*)::text from payments where reference = $3) payments`,
+      [migrationUserEmail, migrationMerchantSlug, migrationPaymentReference],
     );
-    expect(preserved.rows[0]).toEqual({ users: "1", merchants: "1" });
+    expect(preserved.rows[0]).toEqual({ users: "1", merchants: "1", payments: "1" });
     await expect(
       pool.query(
         "insert into users(email, first_name, last_name, password_hash) values ($1, $2, $3, $4)",
@@ -468,5 +490,239 @@ describe("identity and merchant real infrastructure", () => {
         })
       ).access,
     ).toBe("suspended");
+  });
+
+  it("enforces payment-link constraints, permissions, expiration, and tenant isolation", async () => {
+    const owner = await createPaymentTenant();
+    const admin = await createPaymentTenant("active", "admin");
+    const viewer = await createPaymentTenant("active", "viewer");
+    const suspended = await createPaymentTenant("suspended");
+    const now = new Date("2026-03-01T12:00:00.000Z");
+    const input = {
+      title: "Fictional order",
+      description: "Sandbox checkout",
+      amountMinor: "2500",
+      currency: "USD" as const,
+      expiresAt: "2026-03-02T12:00:00.000Z",
+    };
+
+    const created = await paymentLinkRepository.create(owner.userId, owner.merchantId, input, now);
+    const adminCreated = await paymentLinkRepository.create(
+      admin.userId,
+      admin.merchantId,
+      input,
+      now,
+    );
+    expect(created.access).toBe("authorized");
+    expect(adminCreated.access).toBe("authorized");
+    expect(
+      (await paymentLinkRepository.create(viewer.userId, viewer.merchantId, input, now)).access,
+    ).toBe("forbidden");
+    expect(
+      (await paymentLinkRepository.create(suspended.userId, suspended.merchantId, input, now))
+        .access,
+    ).toBe("suspended");
+    if (created.access !== "authorized") throw new Error("Expected payment link");
+
+    expect(
+      (await paymentLinkRepository.detail(viewer.userId, owner.merchantId, created.value.id))
+        .access,
+    ).toBe("not_found");
+    expect(
+      await paymentLinkRepository.detail(owner.userId, owner.merchantId, adminCreated.value!.id),
+    ).toEqual({ access: "authorized", value: undefined });
+    expect((await paymentLinkRepository.publicLink(created.value.publicToken, now))?.status).toBe(
+      "active",
+    );
+    expect(
+      (
+        await paymentLinkRepository.publicLink(
+          created.value.publicToken,
+          new Date("2026-03-02T12:00:00.000Z"),
+        )
+      )?.status,
+    ).toBe("expired");
+
+    await expect(
+      pool.query(
+        `insert into payment_links
+          (merchant_id, reference, public_token, title, amount_minor, currency, status,
+           created_by_user_id, created_at, updated_at)
+         values ($1, $2, $3, $4, 99, 'USD', 'active', $5, $6, $6)`,
+        [
+          owner.merchantId,
+          `pl_${randomUUID().replaceAll("-", "").slice(0, 24)}`,
+          randomUUID().replaceAll("-", "").slice(0, 32),
+          "Below minimum",
+          owner.userId,
+          now,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    expect(
+      (
+        await paymentLinkRepository.deactivate(
+          owner.userId,
+          owner.merchantId,
+          created.value.id,
+          now,
+        )
+      ).value?.status,
+    ).toBe("deactivated");
+    expect(
+      (
+        await paymentLinkRepository.deactivate(
+          owner.userId,
+          owner.merchantId,
+          created.value.id,
+          now,
+        )
+      ).value?.status,
+    ).toBe("deactivated");
+  });
+
+  it("creates checkout atomically and preserves database-backed idempotency under concurrency", async () => {
+    const tenant = await createPaymentTenant();
+    const now = new Date("2026-04-01T00:00:00.000Z");
+    const linkResult = await paymentLinkRepository.create(
+      tenant.userId,
+      tenant.merchantId,
+      {
+        title: "Concurrent sandbox order",
+        amountMinor: "2500",
+        currency: "USD",
+      },
+      now,
+    );
+    if (linkResult.access !== "authorized") throw new Error("Expected payment link");
+    const request = {
+      idempotencyKey: randomUUID(),
+      requestFingerprint: createHash("sha256").update("fiction@example.com").digest("hex"),
+      customerEmail: "fiction@example.com",
+    };
+
+    const concurrent = await Promise.all([
+      paymentLinkRepository.initiateCheckout(linkResult.value.publicToken, request, now),
+      paymentLinkRepository.initiateCheckout(linkResult.value.publicToken, request, now),
+    ]);
+    expect(concurrent.map((result) => result.outcome).sort()).toEqual(["created", "existing"]);
+    const checkoutToken =
+      concurrent.find((result) => "value" in result)?.value?.checkoutToken ?? "";
+    expect(checkoutToken).not.toBe("");
+
+    expect(
+      await paymentLinkRepository.initiateCheckout(
+        linkResult.value.publicToken,
+        { ...request, requestFingerprint: "a".repeat(64) },
+        now,
+      ),
+    ).toEqual({ outcome: "conflict" });
+    const counts = await pool.query<{ sessions: string; payments: string; events: string }>(
+      `select
+        (select count(*) from checkout_sessions where payment_link_id = $1) as sessions,
+        (select count(*) from payments where merchant_id = $2 and provider = 'sandbox_checkout') as payments,
+        (select count(*) from payment_events pe join payments p on p.id = pe.payment_id
+          where p.merchant_id = $2 and p.provider = 'sandbox_checkout') as events`,
+      [linkResult.value.id, tenant.merchantId],
+    );
+    expect(counts.rows[0]).toEqual({ sessions: "1", payments: "1", events: "1" });
+    expect(
+      await paymentLinkRepository.publicStatus(linkResult.value.publicToken, now),
+    ).toBeUndefined();
+    expect((await paymentLinkRepository.publicStatus(checkoutToken, now))?.status).toBe("pending");
+
+    const dashboard = await paymentRepository.dashboard(tenant.userId, tenant.merchantId, {
+      interval: {
+        start: new Date("2026-04-01T00:00:00.000Z"),
+        end: new Date("2026-04-02T00:00:00.000Z"),
+      },
+      currency: "USD",
+    });
+    expect(dashboard.access).toBe("authorized");
+    if (dashboard.access !== "authorized") throw new Error("Expected dashboard");
+    expect(dashboard.value).toMatchObject({
+      grossRevenueMinor: "0",
+      netRevenueMinor: "0",
+      totalPayments: 1,
+      pendingPayments: 1,
+    });
+  });
+
+  it("rolls back checkout failures and serializes deactivation with initiation", async () => {
+    const tenant = await createPaymentTenant();
+    const now = new Date("2026-05-01T00:00:00.000Z");
+    const link = await paymentLinkRepository.create(
+      tenant.userId,
+      tenant.merchantId,
+      { title: "Rollback sandbox order", amountMinor: "1000", currency: "USD" },
+      now,
+    );
+    if (link.access !== "authorized") throw new Error("Expected payment link");
+
+    await expect(
+      paymentLinkRepository.initiateCheckout(
+        link.value.publicToken,
+        {
+          idempotencyKey: "invalid",
+          requestFingerprint: createHash("sha256").update("").digest("hex"),
+          customerEmail: null,
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ cause: { code: "23514" } });
+    const rolledBack = await pool.query<{ total: string }>(
+      "select count(*) as total from payments where merchant_id = $1 and provider = 'sandbox_checkout'",
+      [tenant.merchantId],
+    );
+    expect(rolledBack.rows[0]?.total).toBe("0");
+
+    const request = {
+      idempotencyKey: randomUUID(),
+      requestFingerprint: createHash("sha256").update("").digest("hex"),
+      customerEmail: null,
+    };
+    const [checkout, deactivation] = await Promise.all([
+      paymentLinkRepository.initiateCheckout(link.value.publicToken, request, now),
+      paymentLinkRepository.deactivate(tenant.userId, tenant.merchantId, link.value.id, now),
+    ]);
+    expect(deactivation.value?.status).toBe("deactivated");
+    expect(["created", "unavailable"]).toContain(checkout.outcome);
+    const afterRace = await pool.query<{ total: string }>(
+      "select count(*) as total from checkout_sessions where payment_link_id = $1",
+      [link.value.id],
+    );
+    expect(Number(afterRace.rows[0]?.total)).toBeLessThanOrEqual(1);
+    if (checkout.outcome === "created") {
+      expect(
+        (await paymentLinkRepository.initiateCheckout(link.value.publicToken, request, now))
+          .outcome,
+      ).toBe("existing");
+    }
+    expect(
+      (
+        await paymentLinkRepository.initiateCheckout(
+          link.value.publicToken,
+          { ...request, idempotencyKey: randomUUID() },
+          now,
+        )
+      ).outcome,
+    ).toBe("unavailable");
+  });
+
+  it("enforces checkout rate limits through the isolated Redis service", async () => {
+    await redis.flushDb();
+    const limiter = new CheckoutRateLimiter(
+      redis,
+      "integration-rate-limit-secret",
+      60_000,
+      1,
+      1_000,
+    );
+    const token = randomUUID().replaceAll("-", "").slice(0, 32);
+    await expect(limiter.consume("checkout", "192.0.2.10", token)).resolves.toBeUndefined();
+    await expect(limiter.consume("checkout", "192.0.2.10", token)).rejects.toMatchObject({
+      status: 429,
+    });
   });
 });

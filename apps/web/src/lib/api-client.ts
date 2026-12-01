@@ -2,14 +2,21 @@ import {
   authResponseSchema,
   csrfResponseSchema,
   dashboardMetricsSchema,
+  checkoutInitiationResponseSchema,
+  checkoutPublicStatusSchema,
   errorResponseSchema,
+  paymentLinkListResponseSchema,
+  paymentLinkSummarySchema,
+  publicPaymentLinkSchema,
   paymentDetailsSchema,
   paymentEventSchema,
   paymentListResponseSchema,
   type AuthResponse,
   type DashboardQuery,
+  type CreatePaymentLink,
   type LoginRequest,
   type PaymentListQuery,
+  type PaymentLinkListQuery,
   type RegisterRequest,
 } from "@flowledger/shared";
 import { z } from "zod";
@@ -114,4 +121,58 @@ export const paymentsApi = {
       `/api/v1/merchants/${merchantId}/payments/${paymentId}/events`,
       z.array(paymentEventSchema),
     ),
+};
+
+async function authenticatedJsonMutation<T>(
+  path: string,
+  schema: ZodType<T>,
+  body: unknown,
+): Promise<T> {
+  const token = await csrfToken();
+  return request(path, schema, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-csrf-token": token,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+export const paymentLinkQueryKeys = {
+  all: ["payment-links"] as const,
+  list: (merchantId: string, query: PaymentLinkListQuery) =>
+    [...paymentLinkQueryKeys.all, merchantId, "list", query] as const,
+  public: (token: string) => [...paymentLinkQueryKeys.all, "public", token] as const,
+  checkout: (token: string) => [...paymentLinkQueryKeys.all, "checkout", token] as const,
+};
+
+export const paymentLinksApi = {
+  list: (merchantId: string, query: PaymentLinkListQuery) =>
+    request(
+      `/api/v1/merchants/${merchantId}/payment-links${queryString({ ...query })}`,
+      paymentLinkListResponseSchema,
+    ),
+  create: (merchantId: string, input: CreatePaymentLink) =>
+    authenticatedJsonMutation(
+      `/api/v1/merchants/${merchantId}/payment-links`,
+      paymentLinkSummarySchema,
+      input,
+    ),
+  deactivate: (merchantId: string, linkId: string) =>
+    authenticatedJsonMutation(
+      `/api/v1/merchants/${merchantId}/payment-links/${linkId}/deactivate`,
+      paymentLinkSummarySchema,
+      {},
+    ),
+  publicLink: (token: string) =>
+    request(`/api/v1/public/payment-links/${token}`, publicPaymentLinkSchema),
+  checkout: (token: string, input: { customerEmail?: string | null }, idempotencyKey: string) =>
+    request(`/api/v1/public/payment-links/${token}/checkout`, checkoutInitiationResponseSchema, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+    }),
+  status: (token: string) =>
+    request(`/api/v1/public/checkout/${token}/status`, checkoutPublicStatusSchema),
 };

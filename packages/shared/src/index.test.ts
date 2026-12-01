@@ -10,6 +10,12 @@ import {
   monetaryValueSchema,
   paymentListQuerySchema,
   positiveMonetaryValueSchema,
+  checkoutInitiationSchema,
+  createPaymentLinkSchema,
+  idempotencyKeySchema,
+  paymentLinkListQuerySchema,
+  publicPaymentLinkSchema,
+  publicTokenSchema,
 } from "./index.js";
 
 describe("shared operational schemas", () => {
@@ -60,6 +66,72 @@ describe("shared payment contracts", () => {
       expect(monetaryValueSchema.safeParse(value).success).toBe(false);
     }
     expect(positiveMonetaryValueSchema.safeParse("0").success).toBe(false);
+  });
+
+  it("validates bounded fixed-USD payment links and secure public identifiers", () => {
+    expect(
+      createPaymentLinkSchema.parse({
+        title: "Fictional order",
+        amountMinor: "100",
+        currency: "USD",
+      }),
+    ).toMatchObject({ amountMinor: "100", currency: "USD" });
+    for (const amountMinor of ["99", "100000001"]) {
+      expect(
+        createPaymentLinkSchema.safeParse({
+          title: "Fictional order",
+          amountMinor,
+          currency: "USD",
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      createPaymentLinkSchema.safeParse({
+        title: "Fictional order",
+        amountMinor: "100",
+        currency: "EUR",
+      }).success,
+    ).toBe(false);
+    expect(publicTokenSchema.safeParse("A".repeat(32)).success).toBe(true);
+    expect(publicTokenSchema.safeParse("predictable").success).toBe(false);
+    expect(idempotencyKeySchema.safeParse("logical-attempt-01").success).toBe(true);
+    expect(idempotencyKeySchema.safeParse("short").success).toBe(false);
+  });
+
+  it("keeps checkout input narrow and public payment-link output free of private fields", () => {
+    expect(checkoutInitiationSchema.parse({ customerEmail: " Customer@Example.com " })).toEqual({
+      customerEmail: "customer@example.com",
+    });
+    for (const tampered of [
+      { amountMinor: "1" },
+      { currency: "EUR" },
+      { merchantId: "00000000-0000-4000-8000-000000000001" },
+    ]) {
+      expect(checkoutInitiationSchema.safeParse(tampered).success).toBe(false);
+    }
+    expect(
+      publicPaymentLinkSchema.safeParse({
+        merchantName: "Fictional Store",
+        title: "Sandbox order",
+        description: null,
+        amountMinor: "2500",
+        currency: "USD",
+        status: "active",
+        expiresAt: null,
+        merchantId: "00000000-0000-4000-8000-000000000001",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("applies bounded payment-link pagination defaults and effective status filters", () => {
+    expect(paymentLinkListQuerySchema.parse({})).toEqual({ page: 1, pageSize: 20 });
+    expect(paymentLinkListQuerySchema.parse({ status: "expired", page: "2" })).toEqual({
+      status: "expired",
+      page: 2,
+      pageSize: 20,
+    });
+    expect(paymentLinkListQuerySchema.safeParse({ status: "deleted" }).success).toBe(false);
+    expect(paymentLinkListQuerySchema.safeParse({ pageSize: "101" }).success).toBe(false);
   });
 
   it("parses allowlisted payment filters and rejects invalid sorting", () => {

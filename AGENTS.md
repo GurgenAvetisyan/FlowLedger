@@ -3,10 +3,11 @@
 ## Product and architecture scope
 
 The implemented server-side domains are identity, server-side sessions, CSRF protection, login
-rate limiting, users, merchants, merchant memberships, sandbox payment records, and merchant
-analytics. External payment processing, public payment mutation, cryptocurrency operations, and AI
-analysis require separately approved domain designs. Propose architecture changes before
-implementing them and preserve the modular-monolith boundary.
+rate limiting, users, merchants, merchant memberships, sandbox payment records, merchant
+analytics, payment links, and pending public sandbox checkout initiation. External payment
+processing, payment-provider events, cryptocurrency operations, and AI analysis require separately
+approved domain designs. Propose architecture changes before implementing them and preserve the
+modular-monolith boundary.
 
 ## Engineering expectations
 

@@ -2,8 +2,8 @@
 
 FlowLedger is a portfolio fintech SaaS application for exploring secure merchant workspace
 architecture. It provides account registration, Redis-backed sessions, merchant memberships,
-database-backed sandbox payment analytics, and transaction inspection in a TypeScript modular
-monolith.
+database-backed sandbox payment analytics, transaction inspection, reusable payment links, and
+pending public sandbox checkout initiation in a TypeScript modular monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
 Financial records are explicitly fictional sandbox data. External payment processing,
@@ -19,6 +19,8 @@ cryptocurrency operations, and AI analysis are not implemented.
 - Responsive authenticated workspace with light, dark, and system themes
 - Merchant-scoped dashboard analytics with exact integer-minor-unit calculations
 - Searchable, filterable, sortable, paginated sandbox transactions with status history
+- Role-aware payment-link management with fixed USD amounts and effective expiration
+- Unauthenticated sandbox checkout initiation with PostgreSQL-backed idempotency
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 
@@ -47,6 +49,8 @@ See [docs/architecture.md](docs/architecture.md) for decisions and trade-offs.
 ![Merchant analytics dashboard](docs/screenshots/merchant-dashboard-desktop.png)
 
 ![Mobile transaction management](docs/screenshots/transactions-mobile-375.png)
+
+![Merchant payment-link management](docs/screenshots/payment-links-desktop.png)
 
 ## Prerequisites
 
@@ -118,7 +122,8 @@ URLs, bounded connection/operation/shutdown durations, and Redis reconnect limit
 PostgreSQL and Redis-specific URL protocols and validates all values at startup. Never commit `.env`
 or real credentials. `SESSION_SECRET` must contain at least 32 characters. Keep `TRUST_PROXY=false`
 without a trusted reverse proxy; behind one, configure the exact hop count and terminate HTTPS
-before enabling production Secure cookies.
+before enabling production Secure cookies. `CHECKOUT_RATE_LIMIT_WINDOW_MS` and
+`CHECKOUT_RATE_LIMIT_MAX` bound public link and checkout traffic.
 
 ## Lifecycle and security controls
 
@@ -128,6 +133,8 @@ before enabling production Secure cookies.
 - CORS uses an explicit origin allowlist, and Pino redacts credential-bearing fields.
 - Authentication uses Argon2id password hashes, rotating server-side sessions, synchronizer-token
   CSRF checks, trusted origins, JSON-only state changes, and fail-closed Redis rate limits.
+- Public checkout mutations use trusted-origin and JSON checks, separate Redis-backed throttling,
+  opaque tokens, and database idempotency without requiring a merchant session.
 - Merchant reads are membership-scoped at the repository boundary; IDs are never authorization.
 - Graceful shutdown is idempotent and bounded.
 - CI uses frozen dependencies, fails on critical/high advisories, builds production images, and
@@ -155,7 +162,7 @@ pnpm test:integration
 The integration suite resets the test database's `public` schema; never point it at development or
 production data. See [docs/database.md](docs/database.md), [docs/payments.md](docs/payments.md),
 [docs/analytics.md](docs/analytics.md), [docs/authentication.md](docs/authentication.md), and
-[docs/security.md](docs/security.md).
+[docs/payment-links.md](docs/payment-links.md), and [docs/security.md](docs/security.md).
 
 To populate one authorized development merchant with fictional records:
 
@@ -171,16 +178,18 @@ payments unchanged when repeated.
 ## Product boundaries and roadmap
 
 Authentication, merchant memberships, payment records, dashboard metrics, charts, transaction
-filters, and payment history use the API and PostgreSQL. All included payment records are fictional
-sandbox examples. See [docs/design-system.md](docs/design-system.md).
+filters, payment history, payment links, and pending checkout sessions use the API and PostgreSQL.
+All included payment records are fictional sandbox examples. See
+[docs/design-system.md](docs/design-system.md).
 
-Planned product areas include payment processing, payment links, customer management,
-cryptocurrency payments, and financial insights. They require separate domain models, threat
-analysis, authorization rules, and integration design before implementation.
+Planned product areas include external payment processing, customer management, cryptocurrency
+payments, and financial insights. They require separate domain models, threat analysis,
+authorization rules, and integration design before implementation.
 
 ## Known limitations
 
 Email verification, password recovery, MFA, account recovery, audit events, secret/key rotation,
 production secret management, operational monitoring, backup automation, production deployment,
-public payment creation, and external provider reconciliation are not implemented. FlowLedger must
-not be used as a production financial platform.
+provider-confirmed payment completion, card or bank credential collection, and external provider
+reconciliation are not implemented. Public checkout creates only a pending fictional sandbox
+payment. FlowLedger must not be used as a production financial platform.

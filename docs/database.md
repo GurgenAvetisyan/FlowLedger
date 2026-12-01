@@ -1,8 +1,8 @@
 # Database
 
-The schema persists identity, merchant membership, sandbox payments, and payment status history.
-It does not contain a general ledger, external provider credentials, cryptocurrency transactions,
-or AI data.
+The schema persists identity, merchant membership, sandbox payments, payment status history,
+payment links, and checkout sessions. It does not contain a general ledger, external provider
+credentials, cryptocurrency transactions, or AI data.
 
 ## Schema
 
@@ -11,7 +11,10 @@ erDiagram
   USERS ||--o{ MERCHANT_MEMBERS : has
   MERCHANTS ||--o{ MERCHANT_MEMBERS : includes
   MERCHANTS ||--o{ PAYMENTS : owns
+  MERCHANTS ||--o{ PAYMENT_LINKS : owns
   PAYMENTS ||--o{ PAYMENT_EVENTS : records
+  PAYMENT_LINKS ||--o{ CHECKOUT_SESSIONS : initiates
+  PAYMENTS ||--o| CHECKOUT_SESSIONS : freezes
   USERS {
     uuid id PK
     text email UK
@@ -60,6 +63,32 @@ erDiagram
     payment_event_type event_type
     timestamptz created_at
   }
+  PAYMENT_LINKS {
+    uuid id PK
+    uuid merchant_id FK
+    text reference UK
+    text public_token UK
+    text title
+    bigint amount_minor
+    text currency
+    payment_link_status status
+    timestamptz expires_at
+    uuid created_by_user_id FK
+    timestamptz deactivated_at
+  }
+  CHECKOUT_SESSIONS {
+    uuid id PK
+    uuid payment_link_id FK
+    uuid merchant_id FK
+    uuid payment_id FK
+    text public_token UK
+    text idempotency_key
+    text request_fingerprint
+    bigint amount_minor
+    text currency
+    checkout_session_status status
+    timestamptz expires_at
+  }
 ```
 
 All IDs are generated UUIDs. All timestamps are PostgreSQL `timestamp with time zone`, stored as
@@ -74,9 +103,9 @@ has cascading foreign keys to both parent tables, and uniquely constrains `(merc
 Its indexes are `(user_id, merchant_id)` for user-scoped reads and `(merchant_id, role)` for
 merchant role lookup. Foreign-key indexes are explicit where current query patterns require them.
 
-All three roles currently have identical read permission. No role grants payment or write
-capabilities. Repository reads derive merchant access from the authenticated user's membership;
-deleting that membership removes read access immediately.
+All three roles may read merchant payment and payment-link data. Owners and admins may create and
+deactivate links; viewers cannot mutate them. Repository operations derive merchant access from
+the authenticated user's membership; deleting that membership removes access immediately.
 
 `payments` stores positive `bigint` minor-unit amounts and nonnegative fees that cannot exceed the
 amount. Currency, public reference, provider identifier, customer fields, and succeeded timestamp
@@ -87,6 +116,18 @@ and insert history in the same transaction. See [payments.md](payments.md) for t
 Indexes follow current access patterns: merchant plus creation time and ID for stable pagination,
 merchant plus status and creation time for filters, merchant/currency/succeeded time for revenue,
 merchant/amount/ID for amount sorting, and payment/time/ID for history.
+
+`payment_links` stores fixed USD sandbox checkout terms. Database checks enforce 100–100,000,000
+minor units, bounded text, opaque token and reference formats, and deactivation timestamp
+consistency. Merchant/status/expiration and merchant/creation indexes support effective-status
+filters and stable lists.
+
+`checkout_sessions` freezes payment-link, merchant, payment, amount, and currency relationships
+with composite foreign keys. A unique payment association prevents one payment from backing
+multiple sessions, while `(payment_link_id, idempotency_key)` provides operation-scoped
+idempotency. Independent opaque checkout tokens protect status access. Link deactivation and
+checkout creation lock the same payment-link row, so their order is unambiguous. See
+[payment-links.md](payment-links.md).
 
 ## Migrations
 

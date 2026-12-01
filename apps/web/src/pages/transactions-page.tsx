@@ -29,6 +29,7 @@ const methodLabels: Record<PaymentMethod, string> = {
   card: "Card",
   bank_transfer: "Bank transfer",
   crypto: "Crypto",
+  unselected: "Not selected",
 };
 const statuses: PaymentStatus[] = ["pending", "processing", "succeeded", "failed", "expired"];
 const methods = Object.keys(methodLabels) as PaymentMethod[];

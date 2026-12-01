@@ -111,7 +111,7 @@ export const paymentStatusSchema = z.enum([
   "failed",
   "expired",
 ]);
-export const paymentMethodSchema = z.enum(["card", "bank_transfer", "crypto"]);
+export const paymentMethodSchema = z.enum(["card", "bank_transfer", "crypto", "unselected"]);
 export const paymentProviderSchema = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
 export const monetaryValueSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 export const positiveMonetaryValueSchema = monetaryValueSchema.refine(
@@ -263,6 +263,108 @@ export const paymentListResponseSchema = z
   })
   .strict();
 
+export const publicTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{32}$/);
+export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9._~-]{16,128}$/);
+export const paymentLinkEffectiveStatusSchema = z.enum(["active", "deactivated", "expired"]);
+export const paymentLinkAmountSchema = monetaryValueSchema.refine((value) => {
+  const amount = BigInt(value);
+  return amount >= 100n && amount <= 100_000_000n;
+}, "Amount must be between 100 and 100000000 minor units");
+
+export const createPaymentLinkSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(500).nullable().optional(),
+    amountMinor: paymentLinkAmountSchema,
+    currency: z.literal("USD"),
+    expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  })
+  .strict();
+
+export const paymentLinkSummarySchema = z
+  .object({
+    id: z.string().uuid(),
+    merchantId: z.string().uuid(),
+    reference: z.string().regex(/^plink_[a-f0-9]{24}$/),
+    publicToken: publicTokenSchema,
+    title: z.string().min(1).max(120),
+    description: z.string().max(500).nullable(),
+    amountMinor: paymentLinkAmountSchema,
+    currency: z.literal("USD"),
+    status: paymentLinkEffectiveStatusSchema,
+    expiresAt: z.string().datetime({ offset: true }).nullable(),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+    deactivatedAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+export const paymentLinkDetailsSchema = paymentLinkSummarySchema
+  .extend({ associatedPayments: z.array(paymentSummarySchema) })
+  .strict();
+
+export const paymentLinkListQuerySchema = z
+  .object({
+    search: z.string().trim().min(1).max(100).optional(),
+    status: paymentLinkEffectiveStatusSchema.optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+
+export const paymentLinkListResponseSchema = z
+  .object({
+    items: z.array(paymentLinkSummarySchema),
+    total: z.number().int().nonnegative(),
+    page: z.number().int().positive(),
+    pageSize: z.number().int().positive(),
+    totalPages: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const publicPaymentLinkSchema = z
+  .object({
+    merchantName: z.string().min(1).max(120),
+    title: z.string().min(1).max(120),
+    description: z.string().max(500).nullable(),
+    amountMinor: paymentLinkAmountSchema,
+    currency: z.literal("USD"),
+    status: paymentLinkEffectiveStatusSchema,
+    expiresAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+export const checkoutInitiationSchema = z
+  .object({
+    customerEmail: emailSchema.nullable().optional(),
+  })
+  .strict();
+
+export const checkoutInitiationResponseSchema = z
+  .object({
+    checkoutToken: publicTokenSchema,
+    status: z.literal("pending"),
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+export const checkoutPublicStatusSchema = z
+  .object({
+    status: paymentStatusSchema,
+    amountMinor: paymentLinkAmountSchema,
+    currency: z.literal("USD"),
+    paymentTitle: z.string().min(1).max(120),
+    merchantName: z.string().min(1).max(120),
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+export const idempotencyConflictSchema = z
+  .object({
+    error: z.literal("Idempotency key already used with different request data"),
+  })
+  .strict();
+
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type ReadinessResponse = z.infer<typeof readinessResponseSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
@@ -283,3 +385,13 @@ export type DashboardQuery = z.infer<typeof dashboardQuerySchema>;
 export type DashboardPreset = z.infer<typeof dashboardPresetSchema>;
 export type PaymentListQuery = z.infer<typeof paymentListQuerySchema>;
 export type PaymentListResponse = z.infer<typeof paymentListResponseSchema>;
+export type PaymentLinkEffectiveStatus = z.infer<typeof paymentLinkEffectiveStatusSchema>;
+export type CreatePaymentLink = z.infer<typeof createPaymentLinkSchema>;
+export type PaymentLinkSummary = z.infer<typeof paymentLinkSummarySchema>;
+export type PaymentLinkDetails = z.infer<typeof paymentLinkDetailsSchema>;
+export type PaymentLinkListQuery = z.infer<typeof paymentLinkListQuerySchema>;
+export type PaymentLinkListResponse = z.infer<typeof paymentLinkListResponseSchema>;
+export type PublicPaymentLink = z.infer<typeof publicPaymentLinkSchema>;
+export type CheckoutInitiation = z.infer<typeof checkoutInitiationSchema>;
+export type CheckoutInitiationResponse = z.infer<typeof checkoutInitiationResponseSchema>;
+export type CheckoutPublicStatus = z.infer<typeof checkoutPublicStatusSchema>;

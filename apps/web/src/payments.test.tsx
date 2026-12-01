@@ -214,7 +214,12 @@ describe("merchant payment interface", () => {
         expect.objectContaining({ credentials: "include" }),
       ),
     );
-    fireEvent.click((await screen.findAllByRole("button", { name: /Fictional Customer/ }))[0]!);
+    const transactionButtons = await screen.findAllByRole("button", {
+      name: /Fictional Customer/,
+    });
+    const tableButton = transactionButtons.find((button) => button.closest("table"));
+    if (!tableButton) throw new Error("Expected a transaction table action");
+    fireEvent.click(tableButton);
     expect(await screen.findByRole("dialog", { name: "Payment details" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Status history" })).toBeInTheDocument();
     expect(screen.getAllByText("Succeeded").length).toBeGreaterThan(0);
@@ -223,8 +228,12 @@ describe("merchant payment interface", () => {
   it("provides compact transaction cards without hiding amount or status", async () => {
     mockApi();
     renderApp("/transactions");
-    const cards = await screen.findAllByRole("button", { name: /Fictional Customer/ });
-    expect(cards.at(-1)).toHaveTextContent("$123.45");
-    expect(cards.at(-1)).toHaveTextContent("Succeeded");
+    const transactionButtons = await screen.findAllByRole("button", {
+      name: /Fictional Customer/,
+    });
+    const card = transactionButtons.find((button) => !button.closest("table"));
+    if (!card) throw new Error("Expected a compact transaction card");
+    expect(card).toHaveTextContent("$123.45");
+    expect(card).toHaveTextContent("Succeeded");
   });
 });

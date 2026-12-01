@@ -15,6 +15,13 @@
       "when": 1796046991352,
       "tag": "0001_flowery_infant_terrible",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796087600000,
+      "tag": "0002_clever_sister_grimm",
+      "breakpoints": true
     }
   ]
 }

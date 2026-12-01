@@ -15,6 +15,13 @@ const redactedPaths = [
   "REDIS_URL",
   "req.headers.authorization",
   "req.headers.cookie",
+  "req.headers['idempotency-key']",
+  "idempotencyKey",
+  "*.idempotencyKey",
+  "publicToken",
+  "*.publicToken",
+  "customerEmail",
+  "*.customerEmail",
 ];
 
 export function createLogger(level = "info"): Logger {
