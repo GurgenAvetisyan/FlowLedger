@@ -31,6 +31,15 @@ import type { CheckoutProvider } from "./modules/payment-providers/types.js";
 import { ProviderWebhookService } from "./modules/payment-providers/webhook-service.js";
 import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
 import { configurePaymentRoutes } from "./modules/payments/routes.js";
+import { InsightsRedisCache } from "./modules/insights/cache.js";
+import { InsightsJobQueue } from "./modules/insights/jobs.js";
+import { createInsightsProviderBundle } from "./modules/insights/providers/factory.js";
+import { InsightsRateLimiter } from "./modules/insights/rate-limit.js";
+import { DrizzleInsightsRepository } from "./modules/insights/repository.js";
+import { configureInsightsRoutes } from "./modules/insights/routes.js";
+import { InsightsService } from "./modules/insights/service.js";
+import { InsightsTelemetry } from "./modules/insights/telemetry.js";
+import { createBullMqConnection } from "./modules/jobs/connection.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
 import { createRedis, type RedisClientLike } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
@@ -145,6 +154,55 @@ export function createProductionRuntime(config: AppConfig) {
     config.CHECKOUT_RATE_LIMIT_MAX,
     config.REDIS_OPERATION_TIMEOUT_MS,
   );
+  const insightsBullConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+  });
+  insightsBullConnection.on("error", (error: unknown) => {
+    logger.warn(
+      { errorType: error instanceof Error ? error.name : "UnknownError" },
+      "Insights queue Redis connection event",
+    );
+  });
+  const insightsJobQueue = new InsightsJobQueue({
+    connection: insightsBullConnection,
+    logger,
+    producerTimeoutMs: config.JOB_PRODUCER_TIMEOUT_MS,
+    removeOnComplete: config.JOB_REMOVE_ON_COMPLETE,
+    removeOnFail: config.JOB_REMOVE_ON_FAIL,
+  });
+  const insightsRepository = new DrizzleInsightsRepository(database.db);
+  const insightsCache = new InsightsRedisCache(
+    redis.client,
+    config.INSIGHTS_CACHE_TTL_SECONDS,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+    Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS + 5_000, 125_000),
+  );
+  const insightsRateLimiter = new InsightsRateLimiter(redis.client, config.SESSION_SECRET, {
+    userWindowMs: config.INSIGHTS_USER_RATE_LIMIT_WINDOW_MS,
+    userMax: config.INSIGHTS_USER_RATE_LIMIT_MAX,
+    merchantWindowMs: config.INSIGHTS_MERCHANT_RATE_LIMIT_WINDOW_MS,
+    merchantMax: config.INSIGHTS_MERCHANT_RATE_LIMIT_MAX,
+    timeoutMs: config.REDIS_OPERATION_TIMEOUT_MS,
+  });
+  const insightsTelemetry = new InsightsTelemetry(config.INSIGHTS_PROVIDER);
+  const { configuredProvider: insightsProvider, rulesProvider: insightsRulesProvider } =
+    createInsightsProviderBundle(config, {
+      redis: redis.client,
+      redisOperationTimeoutMs: config.REDIS_OPERATION_TIMEOUT_MS,
+    });
+  const insightsService = new InsightsService({
+    repository: insightsRepository,
+    configuredProvider: insightsProvider,
+    rulesProvider: insightsRulesProvider,
+    cache: insightsCache,
+    telemetry: insightsTelemetry,
+    logger,
+    cacheTtlSeconds: config.INSIGHTS_CACHE_TTL_SECONDS,
+    maxQuestionLength: config.INSIGHTS_MAX_QUESTION_LENGTH,
+    jobEnqueuer: insightsJobQueue,
+  });
   const app = createApp({
     readiness: { postgres: database.check, redis: redis.check },
     logger,
@@ -193,6 +251,13 @@ export function createProductionRuntime(config: AppConfig) {
         csrf,
         allowedOrigins,
       });
+      configureInsightsRoutes(router, {
+        service: insightsService,
+        rateLimiter: insightsRateLimiter,
+        telemetry: insightsTelemetry,
+        csrf,
+        allowedOrigins,
+      });
       if (crypto) {
         configureCryptoRoutes(router, {
           database: database.db,
@@ -206,6 +271,19 @@ export function createProductionRuntime(config: AppConfig) {
     },
   });
 
+  const managedRedis = {
+    connect: () => redis.connect(),
+    close: async () => {
+      await insightsJobQueue.close().catch(() => undefined);
+      if (insightsBullConnection.status !== "end") {
+        await insightsBullConnection.quit().catch(() => {
+          insightsBullConnection.disconnect();
+        });
+      }
+      await redis.close();
+    },
+  };
+
   return {
     logger,
     runtime: createRuntime({
@@ -214,7 +292,7 @@ export function createProductionRuntime(config: AppConfig) {
       shutdownTimeoutMs: config.SHUTDOWN_TIMEOUT_MS,
       logger,
       database,
-      redis,
+      redis: managedRedis,
     }),
   };
 }

@@ -4,14 +4,18 @@ FlowLedger is a portfolio fintech SaaS application for exploring secure merchant
 architecture. It provides account registration, Redis-backed sessions, merchant memberships,
 database-backed payment analytics, transaction inspection, reusable payment links, public checkout
 initiation, a default self-contained local payment simulator, optional Stripe test-mode hosted
-Checkout with signed webhooks, an optional local Anvil crypto checkout with fictional mUSDC, and
-Redis-backed BullMQ workers for payment reconciliation in a TypeScript modular monolith.
+Checkout with signed webhooks, an optional local Anvil crypto checkout with fictional mUSDC,
+deterministic financial insights and anomaly monitoring with an optional local/external LLM
+assistant, and Redis-backed BullMQ workers for payment reconciliation and insight refresh in a
+TypeScript modular monolith.
 
 The project is a learning and demonstration system, not a production-ready financial platform.
 Default simulator payments are explicitly fictional. Optional Stripe test-mode charges are still not
 live money movement. Optional local crypto payments use Anvil and a fictional ERC-20 with no real
-value. Connect, mainnet/public-testnet crypto, real USDC, custody, and AI analysis are not
-implemented.
+value. Default financial insights run deterministically via rules (`rules` mode, not an LLM);
+optional LLM narration supports local Ollama or configured OpenAI-compatible endpoints without
+giving models database or mutation access. Connect, mainnet/public-testnet crypto, real USDC, and
+custody are not implemented.
 
 ## Current functionality
 
@@ -28,7 +32,8 @@ implemented.
 - Default local payment simulator with labelled test scenarios and signed simulator events
 - Optional Stripe test-mode hosted Checkout, signed webhooks, and bounded reconciliation
 - Optional local Anvil crypto checkout with fictional mUSDC, confirmation tracking, and credential-free demo transfers
-- BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, and recovery
+- Merchant-scoped Financial Insights with rolling Median/MAD anomaly detection, canonical evidence facts, default credential-free rules mode (not an LLM), optional Ollama / OpenAI-compatible providers, Redis caching/rate limits, and an evidence-grounded Assistant UI
+- BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, insight refresh sweeps, and recovery
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 
@@ -112,6 +117,11 @@ profile command above after the database is healthy. See
 Optional local crypto mode uses the Compose `crypto` profile (Anvil on loopback
 `127.0.0.1:8545`) plus a Mock USDC deploy step. See
 [docs/crypto-payments.md](docs/crypto-payments.md).
+
+Optional local LLM narration uses the Compose `ai` profile (`ollama/ollama:0.40.19` with no public
+host port) and a separate `ollama pull` step, while default startup uses deterministic `rules` mode
+without model downloads or API credentials. See
+[docs/financial-insights.md](docs/financial-insights.md).
 
 Production image targets can be built independently:
 
@@ -208,10 +218,12 @@ API and PostgreSQL. Included payment records are fictional unless an operator se
 and verifies Stripe test mode. See [docs/design-system.md](docs/design-system.md).
 
 Optional Stripe test-mode setup is documented in [docs/stripe.md](docs/stripe.md). Optional local
-Anvil crypto checkout is documented in [docs/crypto-payments.md](docs/crypto-payments.md). Planned
-product areas include customer management, mainnet/public-testnet crypto, live Stripe operations,
-Connect/payouts, and financial insights. They require separate domain models, threat analysis,
-authorization rules, and integration design before implementation.
+Anvil crypto checkout is documented in [docs/crypto-payments.md](docs/crypto-payments.md).
+Deterministic financial insights and optional AI provider setup are documented in
+[docs/financial-insights.md](docs/financial-insights.md). Planned product areas include full
+customer CRM management, mainnet/public-testnet crypto, live Stripe operations, and Connect/payouts.
+They require separate domain models, threat analysis, authorization rules, and integration design
+before implementation.
 
 ## Known limitations
 

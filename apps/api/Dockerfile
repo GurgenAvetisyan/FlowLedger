@@ -33,7 +33,11 @@ RUN pnpm --filter @flowledger/api deploy --prod --legacy /prod/api
 FROM node:24.22.3-alpine3.24 AS production
 WORKDIR /app
 ENV NODE_ENV=production
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# Apply Alpine security fixes published after the pinned base image was built.
+# Reproducibility note: apk upgrade resolves current Alpine 3.24 patch versions at build time;
+# replace this with an updated digest-pinned Node/Alpine base image once upstream publishes patched layers.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     /usr/local/bin/pnpm /usr/local/bin/pnpx
 COPY --from=build --chown=node:node /prod/api ./

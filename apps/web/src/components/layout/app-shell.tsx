@@ -218,7 +218,9 @@ export function AppShell() {
     queryClient.removeQueries({
       predicate: ({ queryKey }) =>
         queryKey.some(
-          (key) => typeof key === "string" && ["auth", "user", "merchant"].includes(key),
+          (key) =>
+            typeof key === "string" &&
+            ["auth", "user", "merchant", "insights", "merchant-insights"].includes(key),
         ),
     });
     navigate("/login", { replace: true });

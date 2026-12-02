@@ -11,9 +11,16 @@ import {
   paymentDetailsSchema,
   paymentEventSchema,
   paymentListResponseSchema,
+  insightsAskResponseSchema,
+  insightsOverviewResponseSchema,
+  insightsRefreshResponseSchema,
+  insightsStatusResponseSchema,
   type AuthResponse,
   type DashboardQuery,
   type CreatePaymentLink,
+  type InsightsAskRequest,
+  type InsightsPeriodQuery,
+  type InsightsRefreshRequest,
   type LoginRequest,
   type PaymentListQuery,
   type PaymentLinkListQuery,
@@ -127,6 +134,7 @@ async function authenticatedJsonMutation<T>(
   path: string,
   schema: ZodType<T>,
   body: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const token = await csrfToken();
   return request(path, schema, {
@@ -136,6 +144,7 @@ async function authenticatedJsonMutation<T>(
       "x-csrf-token": token,
     },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
@@ -296,4 +305,37 @@ export const cryptoCheckoutApi = {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     }),
+};
+
+export const insightsQueryKeys = {
+  all: ["merchant", "insights"] as const,
+  overview: (merchantId: string, query: InsightsPeriodQuery) =>
+    [...insightsQueryKeys.all, merchantId, "overview", query] as const,
+  status: (merchantId: string) => [...insightsQueryKeys.all, merchantId, "status"] as const,
+};
+
+export const insightsApi = {
+  overview: (merchantId: string, query: InsightsPeriodQuery, signal?: AbortSignal) =>
+    request(
+      `/api/v1/merchants/${merchantId}/insights${queryString({ ...query })}`,
+      insightsOverviewResponseSchema,
+      { signal },
+    ),
+  status: (merchantId: string, signal?: AbortSignal) =>
+    request(`/api/v1/merchants/${merchantId}/insights/status`, insightsStatusResponseSchema, {
+      signal,
+    }),
+  refresh: (merchantId: string, input: InsightsRefreshRequest) =>
+    authenticatedJsonMutation(
+      `/api/v1/merchants/${merchantId}/insights/refresh`,
+      insightsRefreshResponseSchema,
+      input,
+    ),
+  ask: (merchantId: string, input: InsightsAskRequest, signal?: AbortSignal) =>
+    authenticatedJsonMutation(
+      `/api/v1/merchants/${merchantId}/insights/ask`,
+      insightsAskResponseSchema,
+      input,
+      signal,
+    ),
 };

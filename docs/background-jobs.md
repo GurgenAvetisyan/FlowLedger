@@ -26,7 +26,8 @@ not start Express.
 
 ## Queue configuration
 
-- Queue name: `flowledger-payments`
+- Payment queue name: `flowledger-payments`
+- Insights queue name: `flowledger-insights` (isolated worker instance with `INSIGHTS_WORKER_CONCURRENCY`, ensuring AI provider delays never stall payment reconciliation)
 - Key prefix: `flowledger:bull`
 - Dedicated ioredis connections for producers and workers
 - Producer `maxRetriesPerRequest` is bounded so HTTP/CLI enqueue failures return quickly
@@ -48,6 +49,8 @@ local setup simple; a production deployment may isolate queue Redis later.
 | `checkout.expire`         | Mark elapsed checkout access expired and reconcile provider state first                                    |
 | `payment.fee.sync`        | Refresh successful payments whose provider fee status is still pending (crypto fees stay `not_applicable`) |
 | `provider.recover`        | Recover creating/indeterminate provider sessions through the same reconcile path                           |
+| `insights.refresh`        | Refresh one merchant's `financial_insight_snapshots` record with bounded concurrency and safe fallback     |
+| `insights.refresh.sweep`  | Scheduled deterministic (`rules` mode) refresh sweep across active merchants (`INSIGHTS_REFRESH_EVERY_MS`) |
 
 Payloads contain internal identifiers and operational metadata only. Raw webhook bodies, customer
 emails, public tokens, and credentials are never placed in Redis jobs.
@@ -59,6 +62,7 @@ Workers register BullMQ Job Schedulers with `upsertJobScheduler`:
 - Reconciliation sweep every 60 seconds
 - Checkout expiration every 60 seconds
 - Fee synchronization every 300 seconds
+- Deterministic insights refresh sweep every 300 seconds (`INSIGHTS_REFRESH_EVERY_MS`, always `rules` mode—scheduled timers never invoke paid external cloud models)
 
 Schedulers are idempotent across restarts and multiple worker instances. BullMQ produces the next
 scheduled job when the previous scheduled job begins processing, so backlog slows schedule cadence

@@ -43,8 +43,12 @@ status, and stable-pagination indexes support cohort counts and recent records. 
 bounded date series after PostgreSQL aggregation; it does not load all payments into application
 memory and performs no per-payment follow-up query.
 
-Redis caching is intentionally absent. The current workload does not justify cache invalidation
-complexity, and direct PostgreSQL reads preserve straightforward authorization and consistency.
+Redis caching is intentionally absent on the synchronous `/dashboard` path so direct PostgreSQL
+reads preserve straightforward authorization and consistency. The Financial Insights surface
+(`GET /api/v1/merchants/:merchantId/insights`) reuses these exact metric definitions and interval
+semantics while adding tenant-scoped Redis snapshot caching, rolling 28-day Median/MAD daily
+anomaly baselines, and explainable rules/optional LLM narration; see
+[financial-insights.md](financial-insights.md).
 
 ## Known limitations
 

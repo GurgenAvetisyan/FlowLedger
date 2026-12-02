@@ -1,8 +1,20 @@
 import { Worker, type Job } from "bullmq";
+import type { Redis } from "ioredis";
 import type { AppConfig } from "../../config.js";
 import { createDatabase } from "../../db/client.js";
 import { createLogger, logSanitizedError } from "../../logger.js";
 import { createCheckoutProvider } from "../../startup.js";
+import { InsightsRedisCache } from "../insights/cache.js";
+import {
+  FLOWLEDGER_INSIGHTS_QUEUE_NAME,
+  InsightsJobHandlers,
+  InsightsJobQueue,
+  registerInsightsScheduler,
+} from "../insights/jobs.js";
+import { createInsightsProviderBundle } from "../insights/providers/factory.js";
+import { DrizzleInsightsRepository } from "../insights/repository.js";
+import { InsightsService } from "../insights/service.js";
+import { InsightsTelemetry } from "../insights/telemetry.js";
 import {
   createIORedisKeyValueStore,
   SimulatorCoordinationStore,
@@ -51,6 +63,17 @@ function bounded<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
+function createIORedisCacheClient(client: Redis) {
+  return {
+    get: (key: string) => client.get(key),
+    set: (key: string, value: string, options: { PX: number }) =>
+      client.set(key, value, "PX", options.PX),
+    del: (key: string) => client.del(key),
+    eval: (script: string, options: { keys: string[]; arguments: string[] }) =>
+      client.eval(script, options.keys.length, ...options.keys, ...options.arguments),
+  };
+}
+
 export async function createWorkerRuntime(config: AppConfig) {
   const logger = createLogger(config.LOG_LEVEL);
   const startedAt = new Date().toISOString();
@@ -73,9 +96,15 @@ export async function createWorkerRuntime(config: AppConfig) {
     maxRetriesPerRequest: null,
     enableOfflineQueue: false,
   });
+  const insightsWorkerConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: null,
+    enableOfflineQueue: false,
+  });
 
   await producerConnection.connect();
   await workerConnection.connect();
+  await insightsWorkerConnection.connect();
 
   const coordination = new SimulatorCoordinationStore(
     createIORedisKeyValueStore(producerConnection),
@@ -113,6 +142,53 @@ export async function createWorkerRuntime(config: AppConfig) {
     logger,
   );
 
+  const insightsJobQueue = new InsightsJobQueue({
+    connection: producerConnection,
+    logger,
+    producerTimeoutMs: config.JOB_PRODUCER_TIMEOUT_MS,
+    removeOnComplete: config.JOB_REMOVE_ON_COMPLETE,
+    removeOnFail: config.JOB_REMOVE_ON_FAIL,
+  });
+  const insightsRepository = new DrizzleInsightsRepository(database.db);
+  const insightsCacheClient = createIORedisCacheClient(producerConnection);
+  const insightsCache = new InsightsRedisCache(
+    insightsCacheClient,
+    config.INSIGHTS_CACHE_TTL_SECONDS,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+    Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS + 5_000, 125_000),
+  );
+  const insightsTelemetry = new InsightsTelemetry(config.INSIGHTS_PROVIDER);
+  const { configuredProvider: insightsProvider, rulesProvider: insightsRulesProvider } =
+    createInsightsProviderBundle(config, {
+      redis: insightsCacheClient,
+      redisOperationTimeoutMs: config.REDIS_OPERATION_TIMEOUT_MS,
+    });
+  const insightsService = new InsightsService({
+    repository: insightsRepository,
+    configuredProvider: insightsProvider,
+    rulesProvider: insightsRulesProvider,
+    cache: insightsCache,
+    telemetry: insightsTelemetry,
+    logger,
+    cacheTtlSeconds: config.INSIGHTS_CACHE_TTL_SECONDS,
+    maxQuestionLength: config.INSIGHTS_MAX_QUESTION_LENGTH,
+    jobEnqueuer: insightsJobQueue,
+  });
+  const insightsHandlers = new InsightsJobHandlers({
+    service: insightsService,
+    repository: insightsRepository,
+    queue: insightsJobQueue,
+    logger,
+    defaultBatchSize: config.JOB_BATCH_SIZE,
+  });
+
+  await registerInsightsScheduler(
+    insightsJobQueue.queue,
+    config.INSIGHTS_REFRESH_EVERY_MS,
+    config.JOB_BATCH_SIZE,
+    logger,
+  );
+
   const opsQueue = createOpsQueue({ connection: producerConnection });
 
   const refreshHealth = async (nextStatus: WorkerHealthSnapshot["status"], error?: string) => {
@@ -142,6 +218,31 @@ export async function createWorkerRuntime(config: AppConfig) {
     concurrency: config.JOB_WORKER_CONCURRENCY,
     lockDuration: config.JOB_LOCK_DURATION_MS,
     stalledInterval: config.JOB_STALLED_INTERVAL_MS,
+  });
+
+  const insightsShutdownController = new AbortController();
+  const insightsWorker = new Worker(
+    FLOWLEDGER_INSIGHTS_QUEUE_NAME,
+    async (job: Job) => insightsHandlers.process(job, insightsShutdownController.signal),
+    {
+      connection: insightsWorkerConnection,
+      prefix: FLOWLEDGER_QUEUE_PREFIX,
+      concurrency: config.INSIGHTS_WORKER_CONCURRENCY,
+      lockDuration: Math.max(
+        config.JOB_LOCK_DURATION_MS,
+        config.INSIGHTS_REQUEST_TIMEOUT_MS + 10_000,
+      ),
+      stalledInterval: config.JOB_STALLED_INTERVAL_MS,
+    },
+  );
+  insightsWorker.on("failed", (job, error) => {
+    logSanitizedError(logger, "Insights worker job failed", error, {
+      jobId: String(job?.id ?? ""),
+      jobName: job?.name ?? "unknown",
+    });
+  });
+  insightsWorker.on("error", (error) => {
+    logSanitizedError(logger, "Insights worker runtime error", error);
   });
 
   worker.on("completed", (job) => {
@@ -196,13 +297,16 @@ export async function createWorkerRuntime(config: AppConfig) {
       clearInterval(healthHeartbeat);
       await refreshHealth("draining");
       try {
+        insightsShutdownController.abort();
         await bounded(
           (async () => {
-            await worker.close();
+            await Promise.all([worker.close(), insightsWorker.close()]);
             await jobQueue.close();
+            await insightsJobQueue.close();
             await opsQueue.close();
             await producerConnection.quit();
             await workerConnection.quit();
+            await insightsWorkerConnection.quit();
             await database.close();
           })(),
           config.SHUTDOWN_TIMEOUT_MS,
@@ -220,7 +324,9 @@ export async function createWorkerRuntime(config: AppConfig) {
   return {
     logger,
     worker,
+    insightsWorker,
     jobQueue,
+    insightsJobQueue,
     shutdown,
     refreshHealth,
   };

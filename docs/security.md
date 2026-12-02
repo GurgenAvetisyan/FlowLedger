@@ -39,6 +39,34 @@ key on allowlisted local hosts. Ambiguous broadcast outcomes are persisted and a
 rebroadcast. Foundry/Anvil containers are development-only trust boundaries and are excluded from
 production image attestation. See [crypto-payments.md](crypto-payments.md).
 
+Optional Financial Insights and AI integration run strictly read-only over merchant-scoped
+aggregated metrics. AI providers (`rules`, `ollama`, `openai_compatible`) receive sanitized numeric
+context only—never SQL handles, shell/filesystem/HTTP tools, payment mutation APIs, PII, passwords,
+session IDs, capability tokens, API keys, or raw webhook payloads. Model responses use closed
+claim-ID selection validated against deterministic financial preconditions, with authoritative
+conclusions rendered from server templates and any optional model note visually separated and
+checked against numeric, currency, and semantic guardrails (`providers/claims.ts`,
+`providers/grounding.ts`). Because prompt injection and subtle phrasing errors cannot be completely
+eliminated in language models, application-level authorization, read-only context minimization,
+claim precondition checks, and clearly labeled `rules` fallbacks remain the primary security
+boundary. Distributed Redis concurrency limits fail closed to `rules` fallback when Redis is
+unavailable so cloud LLM providers cannot be called without coordination. Remote
+`openai_compatible` endpoints enforce HTTPS and require deliberate server configuration;
+`OLLAMA_BASE_URL` is restricted to local/internal hosts without embedded credentials and never
+receives cloud API keys; Docker Compose Ollama runs over internal networking with zero published
+host ports and is never exposed through `apps/web/server.mjs`. Host-native Ollama should bind to
+loopback (`127.0.0.1:11434`) rather than `0.0.0.0` unless explicit host firewall rules restrict
+access to a trusted local Docker bridge. See [financial-insights.md](financial-insights.md).
+
+Production API and web images (`apps/api/Dockerfile`, `apps/web/Dockerfile`) base on
+`node:24.22.3-alpine3.24` and run `apk upgrade --no-cache` during image builds to pull post-release
+Alpine security patches (verified at 0 HIGH / 0 CRITICAL by Trivy). Upgrading OS packages at build
+time trades strict bit-for-bit image reproducibility across rebuild dates for timely CVE
+remediation; once upstream publishes a newer pinned `node:24.x-alpine` digest bundling those
+patches, prefer updating the pinned base digest over relying on mutable `apk upgrade` layers.
+Application production image scans are distinct from development-only infrastructure images
+(`foundry`/Anvil and optional `ollama`).
+
 ## Authorization and tenant isolation
 
 Authentication failure is `401`: no session, unknown session user, or invalid credentials.
@@ -83,8 +111,9 @@ outside the current implementation.
 
 Optional Stripe webhook delivery authenticates through signature verification on the raw body
 rather than merchant sessions or browser CSRF. Live-mode Stripe credentials and events are rejected.
-Cryptocurrency operations and AI analysis are not implemented. Without Stripe credentials, public
-checkout creates only a pending sandbox record. Dashboard metrics and transaction rows must not be
-interpreted as live financial settlement. Customer examples are fictional; raw provider
-credentials, card data, bank credentials, seed phrases, and private keys are neither stored nor
-returned. See [stripe.md](stripe.md).
+Mainnet/public-testnet cryptocurrency operations and live autonomous AI trading/financial execution
+are not implemented. Without Stripe credentials, public checkout creates only a pending sandbox
+record. Dashboard metrics, financial insights, and transaction rows must not be interpreted as live
+financial settlement. Customer examples are fictional; raw provider credentials, card data, bank
+credentials, seed phrases, and private keys are neither stored nor returned. See [stripe.md](stripe.md)
+and [financial-insights.md](financial-insights.md).

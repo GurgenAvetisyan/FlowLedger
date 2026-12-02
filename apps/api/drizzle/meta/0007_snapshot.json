@@ -1,0 +1,3237 @@
+{
+  "id": "6c8d2009-dcae-45c6-8df1-f856e62ce729",
+  "prevId": "c2bb4e01-b3c6-4fd8-b960-712cc021b58d",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.checkout_sessions": {
+      "name": "checkout_sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "payment_link_id": {
+          "name": "payment_link_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_token": {
+          "name": "public_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_fingerprint": {
+          "name": "request_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "checkout_session_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "customer_email": {
+          "name": "customer_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "checkout_sessions_payment_unique": {
+          "name": "checkout_sessions_payment_unique",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_public_token_unique": {
+          "name": "checkout_sessions_public_token_unique",
+          "columns": [
+            {
+              "expression": "public_token",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_link_idempotency_unique": {
+          "name": "checkout_sessions_link_idempotency_unique",
+          "columns": [
+            {
+              "expression": "payment_link_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_link_created_id_idx": {
+          "name": "checkout_sessions_link_created_id_idx",
+          "columns": [
+            {
+              "expression": "payment_link_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_merchant_created_idx": {
+          "name": "checkout_sessions_merchant_created_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_status_expires_idx": {
+          "name": "checkout_sessions_status_expires_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "checkout_sessions_id_payment_merchant_unique": {
+          "name": "checkout_sessions_id_payment_merchant_unique",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "checkout_sessions_link_snapshot_fk": {
+          "name": "checkout_sessions_link_snapshot_fk",
+          "tableFrom": "checkout_sessions",
+          "tableTo": "payment_links",
+          "columnsFrom": ["payment_link_id", "merchant_id", "amount_minor", "currency"],
+          "columnsTo": ["id", "merchant_id", "amount_minor", "currency"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "checkout_sessions_payment_snapshot_fk": {
+          "name": "checkout_sessions_payment_snapshot_fk",
+          "tableFrom": "checkout_sessions",
+          "tableTo": "payments",
+          "columnsFrom": ["payment_id", "merchant_id", "amount_minor", "currency"],
+          "columnsTo": ["id", "merchant_id", "amount_minor", "currency"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "checkout_sessions_public_token_valid": {
+          "name": "checkout_sessions_public_token_valid",
+          "value": "\"checkout_sessions\".\"public_token\" ~ '^[A-Za-z0-9_-]{32}$'"
+        },
+        "checkout_sessions_idempotency_key_valid": {
+          "name": "checkout_sessions_idempotency_key_valid",
+          "value": "\"checkout_sessions\".\"idempotency_key\" ~ '^[A-Za-z0-9._~-]{16,128}$'"
+        },
+        "checkout_sessions_fingerprint_valid": {
+          "name": "checkout_sessions_fingerprint_valid",
+          "value": "\"checkout_sessions\".\"request_fingerprint\" ~ '^[a-f0-9]{64}$'"
+        },
+        "checkout_sessions_customer_email_valid": {
+          "name": "checkout_sessions_customer_email_valid",
+          "value": "\"checkout_sessions\".\"customer_email\" is null or (\"checkout_sessions\".\"customer_email\" = lower(btrim(\"checkout_sessions\".\"customer_email\")) and length(\"checkout_sessions\".\"customer_email\") between 3 and 254)"
+        },
+        "checkout_sessions_amount_valid": {
+          "name": "checkout_sessions_amount_valid",
+          "value": "\"checkout_sessions\".\"amount_minor\" between 100 and 100000000"
+        },
+        "checkout_sessions_currency_usd": {
+          "name": "checkout_sessions_currency_usd",
+          "value": "\"checkout_sessions\".\"currency\" = 'USD'"
+        },
+        "checkout_sessions_expiration_valid": {
+          "name": "checkout_sessions_expiration_valid",
+          "value": "\"checkout_sessions\".\"expires_at\" > \"checkout_sessions\".\"created_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.crypto_chain_deployments": {
+      "name": "crypto_chain_deployments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "chain_id": {
+          "name": "chain_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_instance_id": {
+          "name": "chain_instance_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_address": {
+          "name": "token_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_symbol": {
+          "name": "token_symbol",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'mUSDC'"
+        },
+        "token_decimals": {
+          "name": "token_decimals",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 6
+        },
+        "token_name": {
+          "name": "token_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'FlowLedger Test USD'"
+        },
+        "deployer_address": {
+          "name": "deployer_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deployment_tx_hash": {
+          "name": "deployment_tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "crypto_chain_deployments_instance_unique": {
+          "name": "crypto_chain_deployments_instance_unique",
+          "columns": [
+            {
+              "expression": "chain_instance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_chain_deployments_chain_token_unique": {
+          "name": "crypto_chain_deployments_chain_token_unique",
+          "columns": [
+            {
+              "expression": "chain_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "chain_instance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "token_address",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "crypto_chain_deployments_chain_local": {
+          "name": "crypto_chain_deployments_chain_local",
+          "value": "\"crypto_chain_deployments\".\"chain_id\" = 31337"
+        },
+        "crypto_chain_deployments_instance_valid": {
+          "name": "crypto_chain_deployments_instance_valid",
+          "value": "\"crypto_chain_deployments\".\"chain_instance_id\" ~ '^flchain_[A-Za-z0-9_-]{8,120}$'"
+        },
+        "crypto_chain_deployments_token_address": {
+          "name": "crypto_chain_deployments_token_address",
+          "value": "\"crypto_chain_deployments\".\"token_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_chain_deployments_deployer_address": {
+          "name": "crypto_chain_deployments_deployer_address",
+          "value": "\"crypto_chain_deployments\".\"deployer_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_chain_deployments_decimals_six": {
+          "name": "crypto_chain_deployments_decimals_six",
+          "value": "\"crypto_chain_deployments\".\"token_decimals\" = 6"
+        },
+        "crypto_chain_deployments_symbol_musdc": {
+          "name": "crypto_chain_deployments_symbol_musdc",
+          "value": "\"crypto_chain_deployments\".\"token_symbol\" = 'mUSDC'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.crypto_payment_intents": {
+      "name": "crypto_payment_intents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "provider_session_id": {
+          "name": "provider_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_deployment_id": {
+          "name": "chain_deployment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_id": {
+          "name": "chain_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_instance_id": {
+          "name": "chain_instance_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_address": {
+          "name": "token_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receiving_address": {
+          "name": "receiving_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_usd_minor": {
+          "name": "amount_usd_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_token_atomic": {
+          "name": "amount_token_atomic",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "required_confirmations": {
+          "name": "required_confirmations",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 3
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "crypto_payment_intents_session_unique": {
+          "name": "crypto_payment_intents_session_unique",
+          "columns": [
+            {
+              "expression": "provider_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_payment_intents_checkout_unique": {
+          "name": "crypto_payment_intents_checkout_unique",
+          "columns": [
+            {
+              "expression": "checkout_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_payment_intents_payment_unique": {
+          "name": "crypto_payment_intents_payment_unique",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_payment_intents_receiving_unique": {
+          "name": "crypto_payment_intents_receiving_unique",
+          "columns": [
+            {
+              "expression": "chain_instance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "receiving_address",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_payment_intents_pending_idx": {
+          "name": "crypto_payment_intents_pending_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_payment_intents_merchant_created_idx": {
+          "name": "crypto_payment_intents_merchant_created_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "crypto_payment_intents_chain_deployment_id_crypto_chain_deployments_id_fk": {
+          "name": "crypto_payment_intents_chain_deployment_id_crypto_chain_deployments_id_fk",
+          "tableFrom": "crypto_payment_intents",
+          "tableTo": "crypto_chain_deployments",
+          "columnsFrom": ["chain_deployment_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "crypto_payment_intents_checkout_payment_merchant_fk": {
+          "name": "crypto_payment_intents_checkout_payment_merchant_fk",
+          "tableFrom": "crypto_payment_intents",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": ["checkout_session_id", "payment_id", "merchant_id"],
+          "columnsTo": ["id", "payment_id", "merchant_id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "crypto_payment_intents_session_id": {
+          "name": "crypto_payment_intents_session_id",
+          "value": "\"crypto_payment_intents\".\"provider_session_id\" ~ '^cs_crypto_[A-Za-z0-9_-]+$'"
+        },
+        "crypto_payment_intents_chain_local": {
+          "name": "crypto_payment_intents_chain_local",
+          "value": "\"crypto_payment_intents\".\"chain_id\" = 31337"
+        },
+        "crypto_payment_intents_token_address": {
+          "name": "crypto_payment_intents_token_address",
+          "value": "\"crypto_payment_intents\".\"token_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_payment_intents_receiving_address": {
+          "name": "crypto_payment_intents_receiving_address",
+          "value": "\"crypto_payment_intents\".\"receiving_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_payment_intents_usd_positive": {
+          "name": "crypto_payment_intents_usd_positive",
+          "value": "\"crypto_payment_intents\".\"amount_usd_minor\" > 0"
+        },
+        "crypto_payment_intents_token_positive": {
+          "name": "crypto_payment_intents_token_positive",
+          "value": "\"crypto_payment_intents\".\"amount_token_atomic\" > 0"
+        },
+        "crypto_payment_intents_conversion": {
+          "name": "crypto_payment_intents_conversion",
+          "value": "\"crypto_payment_intents\".\"amount_token_atomic\" = \"crypto_payment_intents\".\"amount_usd_minor\" * 10000"
+        },
+        "crypto_payment_intents_confirmations_positive": {
+          "name": "crypto_payment_intents_confirmations_positive",
+          "value": "\"crypto_payment_intents\".\"required_confirmations\" between 1 and 64"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.crypto_submission_intents": {
+      "name": "crypto_submission_intents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "payment_intent_id": {
+          "name": "payment_intent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "crypto_submission_state",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'intent_recorded'"
+        },
+        "from_address": {
+          "name": "from_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_address": {
+          "name": "to_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_token_atomic": {
+          "name": "amount_token_atomic",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_reason": {
+          "name": "failure_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "crypto_submission_intents_idempotency_unique": {
+          "name": "crypto_submission_intents_idempotency_unique",
+          "columns": [
+            {
+              "expression": "payment_intent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_submission_intents_state_updated_idx": {
+          "name": "crypto_submission_intents_state_updated_idx",
+          "columns": [
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "crypto_submission_intents_payment_intent_id_crypto_payment_intents_id_fk": {
+          "name": "crypto_submission_intents_payment_intent_id_crypto_payment_intents_id_fk",
+          "tableFrom": "crypto_submission_intents",
+          "tableTo": "crypto_payment_intents",
+          "columnsFrom": ["payment_intent_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "crypto_submission_intents_idempotency_valid": {
+          "name": "crypto_submission_intents_idempotency_valid",
+          "value": "\"crypto_submission_intents\".\"idempotency_key\" ~ '^[A-Za-z0-9._~-]{16,128}$'"
+        },
+        "crypto_submission_intents_from_address": {
+          "name": "crypto_submission_intents_from_address",
+          "value": "\"crypto_submission_intents\".\"from_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_submission_intents_to_address": {
+          "name": "crypto_submission_intents_to_address",
+          "value": "\"crypto_submission_intents\".\"to_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_submission_intents_amount_positive": {
+          "name": "crypto_submission_intents_amount_positive",
+          "value": "\"crypto_submission_intents\".\"amount_token_atomic\" > 0"
+        },
+        "crypto_submission_intents_tx_hash": {
+          "name": "crypto_submission_intents_tx_hash",
+          "value": "\"crypto_submission_intents\".\"tx_hash\" is null or \"crypto_submission_intents\".\"tx_hash\" ~ '^0x[a-fA-F0-9]{64}$'"
+        },
+        "crypto_submission_intents_failure_bounded": {
+          "name": "crypto_submission_intents_failure_bounded",
+          "value": "\"crypto_submission_intents\".\"failure_reason\" is null or length(\"crypto_submission_intents\".\"failure_reason\") between 1 and 120"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.crypto_transfer_evidence": {
+      "name": "crypto_transfer_evidence",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "intent_id": {
+          "name": "intent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_instance_id": {
+          "name": "chain_instance_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "log_index": {
+          "name": "log_index",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_number": {
+          "name": "block_number",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_hash": {
+          "name": "block_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_address": {
+          "name": "from_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_address": {
+          "name": "to_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_address": {
+          "name": "token_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_token_atomic": {
+          "name": "amount_token_atomic",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmation_state": {
+          "name": "confirmation_state",
+          "type": "crypto_confirmation_state",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'observed'"
+        },
+        "confirmations_observed": {
+          "name": "confirmations_observed",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "matched_expected_amount": {
+          "name": "matched_expected_amount",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "diagnostic_code": {
+          "name": "diagnostic_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "invalidated_at": {
+          "name": "invalidated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "crypto_transfer_evidence_event_unique": {
+          "name": "crypto_transfer_evidence_event_unique",
+          "columns": [
+            {
+              "expression": "chain_instance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tx_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "log_index",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_transfer_evidence_pending_idx": {
+          "name": "crypto_transfer_evidence_pending_idx",
+          "columns": [
+            {
+              "expression": "confirmation_state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "crypto_transfer_evidence_payment_idx": {
+          "name": "crypto_transfer_evidence_payment_idx",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "crypto_transfer_evidence_intent_id_crypto_payment_intents_id_fk": {
+          "name": "crypto_transfer_evidence_intent_id_crypto_payment_intents_id_fk",
+          "tableFrom": "crypto_transfer_evidence",
+          "tableTo": "crypto_payment_intents",
+          "columnsFrom": ["intent_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "crypto_transfer_evidence_checkout_payment_merchant_fk": {
+          "name": "crypto_transfer_evidence_checkout_payment_merchant_fk",
+          "tableFrom": "crypto_transfer_evidence",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": ["checkout_session_id", "payment_id", "merchant_id"],
+          "columnsTo": ["id", "payment_id", "merchant_id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "crypto_transfer_evidence_tx_hash": {
+          "name": "crypto_transfer_evidence_tx_hash",
+          "value": "\"crypto_transfer_evidence\".\"tx_hash\" ~ '^0x[a-fA-F0-9]{64}$'"
+        },
+        "crypto_transfer_evidence_block_hash": {
+          "name": "crypto_transfer_evidence_block_hash",
+          "value": "\"crypto_transfer_evidence\".\"block_hash\" ~ '^0x[a-fA-F0-9]{64}$'"
+        },
+        "crypto_transfer_evidence_from_address": {
+          "name": "crypto_transfer_evidence_from_address",
+          "value": "\"crypto_transfer_evidence\".\"from_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_transfer_evidence_to_address": {
+          "name": "crypto_transfer_evidence_to_address",
+          "value": "\"crypto_transfer_evidence\".\"to_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_transfer_evidence_token_address": {
+          "name": "crypto_transfer_evidence_token_address",
+          "value": "\"crypto_transfer_evidence\".\"token_address\" ~ '^0x[a-fA-F0-9]{40}$'"
+        },
+        "crypto_transfer_evidence_amount_positive": {
+          "name": "crypto_transfer_evidence_amount_positive",
+          "value": "\"crypto_transfer_evidence\".\"amount_token_atomic\" > 0"
+        },
+        "crypto_transfer_evidence_log_index_nonneg": {
+          "name": "crypto_transfer_evidence_log_index_nonneg",
+          "value": "\"crypto_transfer_evidence\".\"log_index\" >= 0"
+        },
+        "crypto_transfer_evidence_block_positive": {
+          "name": "crypto_transfer_evidence_block_positive",
+          "value": "\"crypto_transfer_evidence\".\"block_number\" >= 0"
+        },
+        "crypto_transfer_evidence_confirmations_nonneg": {
+          "name": "crypto_transfer_evidence_confirmations_nonneg",
+          "value": "\"crypto_transfer_evidence\".\"confirmations_observed\" >= 0"
+        },
+        "crypto_transfer_evidence_diagnostic_bounded": {
+          "name": "crypto_transfer_evidence_diagnostic_bounded",
+          "value": "\"crypto_transfer_evidence\".\"diagnostic_code\" is null or length(\"crypto_transfer_evidence\".\"diagnostic_code\") between 1 and 80"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.financial_insight_snapshots": {
+      "name": "financial_insight_snapshots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'USD'"
+        },
+        "period_key": {
+          "name": "period_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_start": {
+          "name": "period_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_end": {
+          "name": "period_end",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "context_fingerprint": {
+          "name": "context_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "context_schema_version": {
+          "name": "context_schema_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt_template_version": {
+          "name": "prompt_template_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_mode": {
+          "name": "provider_mode",
+          "type": "insights_provider_mode",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cache_key": {
+          "name": "cache_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "insights_snapshot_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "payload_json": {
+          "name": "payload_json",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_code": {
+          "name": "failure_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_data_at": {
+          "name": "source_data_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generated_at": {
+          "name": "generated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "financial_insight_snapshots_merchant_cache_key_unique": {
+          "name": "financial_insight_snapshots_merchant_cache_key_unique",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "cache_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "financial_insight_snapshots_merchant_period_updated_idx": {
+          "name": "financial_insight_snapshots_merchant_period_updated_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "period_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "financial_insight_snapshots_status_updated_idx": {
+          "name": "financial_insight_snapshots_status_updated_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "financial_insight_snapshots_expires_idx": {
+          "name": "financial_insight_snapshots_expires_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "financial_insight_snapshots_merchant_id_merchants_id_fk": {
+          "name": "financial_insight_snapshots_merchant_id_merchants_id_fk",
+          "tableFrom": "financial_insight_snapshots",
+          "tableTo": "merchants",
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "financial_insight_snapshots_currency_usd": {
+          "name": "financial_insight_snapshots_currency_usd",
+          "value": "\"financial_insight_snapshots\".\"currency\" = 'USD'"
+        },
+        "financial_insight_snapshots_period_key_valid": {
+          "name": "financial_insight_snapshots_period_key_valid",
+          "value": "length(\"financial_insight_snapshots\".\"period_key\") between 1 and 64"
+        },
+        "financial_insight_snapshots_period_valid": {
+          "name": "financial_insight_snapshots_period_valid",
+          "value": "\"financial_insight_snapshots\".\"period_end\" > \"financial_insight_snapshots\".\"period_start\""
+        },
+        "financial_insight_snapshots_fingerprint_valid": {
+          "name": "financial_insight_snapshots_fingerprint_valid",
+          "value": "\"financial_insight_snapshots\".\"context_fingerprint\" ~ '^[a-f0-9]{64}$'"
+        },
+        "financial_insight_snapshots_cache_key_valid": {
+          "name": "financial_insight_snapshots_cache_key_valid",
+          "value": "\"financial_insight_snapshots\".\"cache_key\" ~ '^[a-f0-9]{64}$'"
+        },
+        "financial_insight_snapshots_schema_version_valid": {
+          "name": "financial_insight_snapshots_schema_version_valid",
+          "value": "length(\"financial_insight_snapshots\".\"context_schema_version\") between 1 and 32"
+        },
+        "financial_insight_snapshots_prompt_version_valid": {
+          "name": "financial_insight_snapshots_prompt_version_valid",
+          "value": "length(\"financial_insight_snapshots\".\"prompt_template_version\") between 1 and 32"
+        },
+        "financial_insight_snapshots_model_valid": {
+          "name": "financial_insight_snapshots_model_valid",
+          "value": "\"financial_insight_snapshots\".\"model\" is null or length(btrim(\"financial_insight_snapshots\".\"model\")) between 1 and 120"
+        },
+        "financial_insight_snapshots_ready_payload": {
+          "name": "financial_insight_snapshots_ready_payload",
+          "value": "\"financial_insight_snapshots\".\"status\" <> 'ready' or (\"financial_insight_snapshots\".\"payload_json\" is not null and \"financial_insight_snapshots\".\"generated_at\" is not null)"
+        },
+        "financial_insight_snapshots_failure_bounded": {
+          "name": "financial_insight_snapshots_failure_bounded",
+          "value": "\"financial_insight_snapshots\".\"failure_code\" is null or length(\"financial_insight_snapshots\".\"failure_code\") between 1 and 80"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.merchant_members": {
+      "name": "merchant_members",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "membership_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "merchant_members_merchant_user_unique": {
+          "name": "merchant_members_merchant_user_unique",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "merchant_members_user_merchant_idx": {
+          "name": "merchant_members_user_merchant_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "merchant_members_merchant_role_idx": {
+          "name": "merchant_members_merchant_role_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "merchant_members_merchant_id_merchants_id_fk": {
+          "name": "merchant_members_merchant_id_merchants_id_fk",
+          "tableFrom": "merchant_members",
+          "tableTo": "merchants",
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "merchant_members_user_id_users_id_fk": {
+          "name": "merchant_members_user_id_users_id_fk",
+          "tableFrom": "merchant_members",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.merchants": {
+      "name": "merchants",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "default_currency": {
+          "name": "default_currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "merchant_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "merchants_slug_unique": {
+          "name": "merchants_slug_unique",
+          "columns": [
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "merchants_name_valid": {
+          "name": "merchants_name_valid",
+          "value": "length(btrim(\"merchants\".\"name\")) between 1 and 120"
+        },
+        "merchants_default_currency_valid": {
+          "name": "merchants_default_currency_valid",
+          "value": "\"merchants\".\"default_currency\" ~ '^[A-Z]{3}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.payment_events": {
+      "name": "payment_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "previous_status": {
+          "name": "previous_status",
+          "type": "payment_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "new_status": {
+          "name": "new_status",
+          "type": "payment_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "payment_event_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "payment_events_payment_created_id_idx": {
+          "name": "payment_events_payment_created_id_idx",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "payment_events_payment_id_payments_id_fk": {
+          "name": "payment_events_payment_id_payments_id_fk",
+          "tableFrom": "payment_events",
+          "tableTo": "payments",
+          "columnsFrom": ["payment_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "payment_events_shape_valid": {
+          "name": "payment_events_shape_valid",
+          "value": "(\"payment_events\".\"event_type\" = 'created' and \"payment_events\".\"previous_status\" is null) or (\"payment_events\".\"event_type\" = 'status_changed' and \"payment_events\".\"previous_status\" is not null and \"payment_events\".\"previous_status\" <> \"payment_events\".\"new_status\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.payment_links": {
+      "name": "payment_links",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_token": {
+          "name": "public_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'USD'"
+        },
+        "status": {
+          "name": "status",
+          "type": "payment_link_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deactivated_at": {
+          "name": "deactivated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "payment_links_reference_unique": {
+          "name": "payment_links_reference_unique",
+          "columns": [
+            {
+              "expression": "reference",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_links_public_token_unique": {
+          "name": "payment_links_public_token_unique",
+          "columns": [
+            {
+              "expression": "public_token",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_links_id_merchant_amount_currency_unique": {
+          "name": "payment_links_id_merchant_amount_currency_unique",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "amount_minor",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "currency",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_links_merchant_created_id_idx": {
+          "name": "payment_links_merchant_created_id_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_links_merchant_status_created_idx": {
+          "name": "payment_links_merchant_status_created_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "payment_links_merchant_id_merchants_id_fk": {
+          "name": "payment_links_merchant_id_merchants_id_fk",
+          "tableFrom": "payment_links",
+          "tableTo": "merchants",
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "payment_links_created_by_user_id_users_id_fk": {
+          "name": "payment_links_created_by_user_id_users_id_fk",
+          "tableFrom": "payment_links",
+          "tableTo": "users",
+          "columnsFrom": ["created_by_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "payment_links_reference_valid": {
+          "name": "payment_links_reference_valid",
+          "value": "\"payment_links\".\"reference\" ~ '^plink_[a-f0-9]{24}$'"
+        },
+        "payment_links_public_token_valid": {
+          "name": "payment_links_public_token_valid",
+          "value": "\"payment_links\".\"public_token\" ~ '^[A-Za-z0-9_-]{32}$'"
+        },
+        "payment_links_title_valid": {
+          "name": "payment_links_title_valid",
+          "value": "\"payment_links\".\"title\" = btrim(\"payment_links\".\"title\") and length(\"payment_links\".\"title\") between 1 and 120"
+        },
+        "payment_links_description_valid": {
+          "name": "payment_links_description_valid",
+          "value": "\"payment_links\".\"description\" is null or (\"payment_links\".\"description\" = btrim(\"payment_links\".\"description\") and length(\"payment_links\".\"description\") between 1 and 500)"
+        },
+        "payment_links_amount_valid": {
+          "name": "payment_links_amount_valid",
+          "value": "\"payment_links\".\"amount_minor\" between 100 and 100000000"
+        },
+        "payment_links_currency_usd": {
+          "name": "payment_links_currency_usd",
+          "value": "\"payment_links\".\"currency\" = 'USD'"
+        },
+        "payment_links_expiration_valid": {
+          "name": "payment_links_expiration_valid",
+          "value": "\"payment_links\".\"expires_at\" is null or \"payment_links\".\"expires_at\" > \"payment_links\".\"created_at\""
+        },
+        "payment_links_deactivation_consistent": {
+          "name": "payment_links_deactivation_consistent",
+          "value": "(\"payment_links\".\"status\" = 'active' and \"payment_links\".\"deactivated_at\" is null) or (\"payment_links\".\"status\" = 'deactivated' and \"payment_links\".\"deactivated_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.payment_provider_sessions": {
+      "name": "payment_provider_sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_idempotency_key": {
+          "name": "provider_idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_fingerprint": {
+          "name": "request_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "provider_operation_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'creating'"
+        },
+        "provider_session_id": {
+          "name": "provider_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_payment_intent_id": {
+          "name": "provider_payment_intent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checkout_url": {
+          "name": "checkout_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_expires_at": {
+          "name": "provider_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_attempt_at": {
+          "name": "first_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "payment_provider_sessions_checkout_unique": {
+          "name": "payment_provider_sessions_checkout_unique",
+          "columns": [
+            {
+              "expression": "checkout_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_payment_unique": {
+          "name": "payment_provider_sessions_payment_unique",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_idempotency_unique": {
+          "name": "payment_provider_sessions_idempotency_unique",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_provider_session_unique": {
+          "name": "payment_provider_sessions_provider_session_unique",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_payment_intent_unique": {
+          "name": "payment_provider_sessions_payment_intent_unique",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_payment_intent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_merchant_created_idx": {
+          "name": "payment_provider_sessions_merchant_created_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_provider_sessions_status_updated_idx": {
+          "name": "payment_provider_sessions_status_updated_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "payment_provider_sessions_checkout_payment_merchant_fk": {
+          "name": "payment_provider_sessions_checkout_payment_merchant_fk",
+          "tableFrom": "payment_provider_sessions",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": ["checkout_session_id", "payment_id", "merchant_id"],
+          "columnsTo": ["id", "payment_id", "merchant_id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "payment_provider_sessions_provider_valid": {
+          "name": "payment_provider_sessions_provider_valid",
+          "value": "\"payment_provider_sessions\".\"provider\" ~ '^[a-z][a-z0-9_]{1,31}$'"
+        },
+        "payment_provider_sessions_idempotency_valid": {
+          "name": "payment_provider_sessions_idempotency_valid",
+          "value": "length(\"payment_provider_sessions\".\"provider_idempotency_key\") between 16 and 255"
+        },
+        "payment_provider_sessions_fingerprint_valid": {
+          "name": "payment_provider_sessions_fingerprint_valid",
+          "value": "\"payment_provider_sessions\".\"request_fingerprint\" ~ '^[a-f0-9]{64}$'"
+        },
+        "payment_provider_sessions_created_shape": {
+          "name": "payment_provider_sessions_created_shape",
+          "value": "\"payment_provider_sessions\".\"status\" <> 'created' or (\"payment_provider_sessions\".\"provider_session_id\" is not null and \"payment_provider_sessions\".\"checkout_url\" is not null and \"payment_provider_sessions\".\"provider_expires_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.payments": {
+      "name": "payments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fee_minor": {
+          "name": "fee_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "fee_status": {
+          "name": "fee_status",
+          "type": "payment_fee_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'known'"
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "payment_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "payment_method": {
+          "name": "payment_method",
+          "type": "payment_method",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_name": {
+          "name": "customer_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "customer_email": {
+          "name": "customer_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "succeeded_at": {
+          "name": "succeeded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "payments_reference_unique": {
+          "name": "payments_reference_unique",
+          "columns": [
+            {
+              "expression": "reference",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_id_merchant_amount_currency_unique": {
+          "name": "payments_id_merchant_amount_currency_unique",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "amount_minor",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "currency",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_merchant_created_id_idx": {
+          "name": "payments_merchant_created_id_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_merchant_status_created_idx": {
+          "name": "payments_merchant_status_created_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_merchant_currency_succeeded_idx": {
+          "name": "payments_merchant_currency_succeeded_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "currency",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "succeeded_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_merchant_amount_id_idx": {
+          "name": "payments_merchant_amount_id_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "amount_minor",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_status_fee_updated_idx": {
+          "name": "payments_status_fee_updated_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "fee_status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "payments_merchant_id_merchants_id_fk": {
+          "name": "payments_merchant_id_merchants_id_fk",
+          "tableFrom": "payments",
+          "tableTo": "merchants",
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "payments_reference_valid": {
+          "name": "payments_reference_valid",
+          "value": "\"payments\".\"reference\" ~ '^pay_[A-Za-z0-9_]{8,56}$'"
+        },
+        "payments_amount_positive": {
+          "name": "payments_amount_positive",
+          "value": "\"payments\".\"amount_minor\" > 0"
+        },
+        "payments_fee_nonnegative": {
+          "name": "payments_fee_nonnegative",
+          "value": "\"payments\".\"fee_minor\" >= 0"
+        },
+        "payments_fee_not_above_amount": {
+          "name": "payments_fee_not_above_amount",
+          "value": "\"payments\".\"fee_minor\" <= \"payments\".\"amount_minor\""
+        },
+        "payments_fee_status_consistent": {
+          "name": "payments_fee_status_consistent",
+          "value": "\"payments\".\"fee_status\" <> 'pending' or \"payments\".\"fee_minor\" = 0"
+        },
+        "payments_currency_valid": {
+          "name": "payments_currency_valid",
+          "value": "\"payments\".\"currency\" ~ '^[A-Z]{3}$'"
+        },
+        "payments_provider_valid": {
+          "name": "payments_provider_valid",
+          "value": "\"payments\".\"provider\" ~ '^[a-z][a-z0-9_]{1,31}$'"
+        },
+        "payments_customer_name_valid": {
+          "name": "payments_customer_name_valid",
+          "value": "\"payments\".\"customer_name\" is null or length(btrim(\"payments\".\"customer_name\")) between 1 and 120"
+        },
+        "payments_customer_email_valid": {
+          "name": "payments_customer_email_valid",
+          "value": "\"payments\".\"customer_email\" is null or (\"payments\".\"customer_email\" = lower(btrim(\"payments\".\"customer_email\")) and length(\"payments\".\"customer_email\") between 3 and 254)"
+        },
+        "payments_succeeded_timestamp_consistent": {
+          "name": "payments_succeeded_timestamp_consistent",
+          "value": "(\"payments\".\"status\" = 'succeeded' and \"payments\".\"succeeded_at\" is not null) or (\"payments\".\"status\" <> 'succeeded' and \"payments\".\"succeeded_at\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.simulator_checkout_states": {
+      "name": "simulator_checkout_states",
+      "schema": "",
+      "columns": {
+        "provider_session_id": {
+          "name": "provider_session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checkout_state": {
+          "name": "checkout_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_state": {
+          "name": "payment_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_intent_id": {
+          "name": "payment_intent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fee_minor": {
+          "name": "fee_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "fee_known": {
+          "name": "fee_known",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "simulator_checkout_states_checkout_unique": {
+          "name": "simulator_checkout_states_checkout_unique",
+          "columns": [
+            {
+              "expression": "checkout_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "simulator_checkout_states_payment_unique": {
+          "name": "simulator_checkout_states_payment_unique",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "simulator_checkout_states_merchant_idx": {
+          "name": "simulator_checkout_states_merchant_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "simulator_checkout_states_checkout_session_id_checkout_sessions_id_fk": {
+          "name": "simulator_checkout_states_checkout_session_id_checkout_sessions_id_fk",
+          "tableFrom": "simulator_checkout_states",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": ["checkout_session_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "simulator_checkout_states_session_id": {
+          "name": "simulator_checkout_states_session_id",
+          "value": "\"simulator_checkout_states\".\"provider_session_id\" ~ '^cs_sim_[A-Za-z0-9_-]+$'"
+        },
+        "simulator_checkout_states_amount_positive": {
+          "name": "simulator_checkout_states_amount_positive",
+          "value": "\"simulator_checkout_states\".\"amount_minor\" > 0"
+        },
+        "simulator_checkout_states_fee_nonnegative": {
+          "name": "simulator_checkout_states_fee_nonnegative",
+          "value": "\"simulator_checkout_states\".\"fee_minor\" >= 0"
+        },
+        "simulator_checkout_states_currency_usd": {
+          "name": "simulator_checkout_states_currency_usd",
+          "value": "\"simulator_checkout_states\".\"currency\" = 'USD'"
+        },
+        "simulator_checkout_states_checkout_state": {
+          "name": "simulator_checkout_states_checkout_state",
+          "value": "\"simulator_checkout_states\".\"checkout_state\" in ('open', 'complete', 'expired')"
+        },
+        "simulator_checkout_states_payment_state": {
+          "name": "simulator_checkout_states_payment_state",
+          "value": "\"simulator_checkout_states\".\"payment_state\" in ('unpaid', 'paid', 'no_payment_required')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_name": {
+          "name": "first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_name": {
+          "name": "last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "user_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "users_email_unique": {
+          "name": "users_email_unique",
+          "columns": [
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "users_email_normalized": {
+          "name": "users_email_normalized",
+          "value": "\"users\".\"email\" = lower(btrim(\"users\".\"email\"))"
+        },
+        "users_email_valid": {
+          "name": "users_email_valid",
+          "value": "length(\"users\".\"email\") between 3 and 254"
+        },
+        "users_first_name_valid": {
+          "name": "users_first_name_valid",
+          "value": "length(btrim(\"users\".\"first_name\")) between 1 and 100"
+        },
+        "users_last_name_valid": {
+          "name": "users_last_name_valid",
+          "value": "length(btrim(\"users\".\"last_name\")) between 1 and 100"
+        },
+        "users_password_hash_not_blank": {
+          "name": "users_password_hash_not_blank",
+          "value": "length(\"users\".\"password_hash\") > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.webhook_events": {
+      "name": "webhook_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_event_id": {
+          "name": "provider_event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_object_id": {
+          "name": "provider_object_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "webhook_processing_outcome",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'received'"
+        },
+        "diagnostic_code": {
+          "name": "diagnostic_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempt_count": {
+          "name": "attempt_count",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "webhook_events_provider_event_unique": {
+          "name": "webhook_events_provider_event_unique",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_outcome_last_attempt_idx": {
+          "name": "webhook_events_outcome_last_attempt_idx",
+          "columns": [
+            {
+              "expression": "outcome",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "webhook_events_provider_valid": {
+          "name": "webhook_events_provider_valid",
+          "value": "\"webhook_events\".\"provider\" ~ '^[a-z][a-z0-9_]{1,31}$'"
+        },
+        "webhook_events_event_id_valid": {
+          "name": "webhook_events_event_id_valid",
+          "value": "length(\"webhook_events\".\"provider_event_id\") between 3 and 255"
+        },
+        "webhook_events_type_valid": {
+          "name": "webhook_events_type_valid",
+          "value": "length(\"webhook_events\".\"event_type\") between 3 and 255"
+        },
+        "webhook_events_attempt_positive": {
+          "name": "webhook_events_attempt_positive",
+          "value": "\"webhook_events\".\"attempt_count\" > 0"
+        },
+        "webhook_events_diagnostic_bounded": {
+          "name": "webhook_events_diagnostic_bounded",
+          "value": "\"webhook_events\".\"diagnostic_code\" is null or length(\"webhook_events\".\"diagnostic_code\") between 1 and 80"
+        },
+        "webhook_events_processed_consistent": {
+          "name": "webhook_events_processed_consistent",
+          "value": "(\"webhook_events\".\"outcome\" in ('processed', 'ignored', 'quarantined') and \"webhook_events\".\"processed_at\" is not null) or (\"webhook_events\".\"outcome\" in ('received', 'retryable_failure') and \"webhook_events\".\"processed_at\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.checkout_session_status": {
+      "name": "checkout_session_status",
+      "schema": "public",
+      "values": ["pending", "expired"]
+    },
+    "public.crypto_confirmation_state": {
+      "name": "crypto_confirmation_state",
+      "schema": "public",
+      "values": [
+        "observed",
+        "confirming",
+        "confirmed",
+        "orphaned",
+        "mismatched",
+        "investigation_required"
+      ]
+    },
+    "public.crypto_submission_state": {
+      "name": "crypto_submission_state",
+      "schema": "public",
+      "values": ["intent_recorded", "broadcast", "mined", "failed", "ambiguous"]
+    },
+    "public.insights_provider_mode": {
+      "name": "insights_provider_mode",
+      "schema": "public",
+      "values": ["rules", "ollama", "openai_compatible"]
+    },
+    "public.insights_snapshot_status": {
+      "name": "insights_snapshot_status",
+      "schema": "public",
+      "values": ["pending", "ready", "failed"]
+    },
+    "public.membership_role": {
+      "name": "membership_role",
+      "schema": "public",
+      "values": ["owner", "admin", "viewer"]
+    },
+    "public.merchant_status": {
+      "name": "merchant_status",
+      "schema": "public",
+      "values": ["active", "suspended"]
+    },
+    "public.payment_event_type": {
+      "name": "payment_event_type",
+      "schema": "public",
+      "values": ["created", "status_changed"]
+    },
+    "public.payment_fee_status": {
+      "name": "payment_fee_status",
+      "schema": "public",
+      "values": ["known", "pending", "not_applicable"]
+    },
+    "public.payment_link_status": {
+      "name": "payment_link_status",
+      "schema": "public",
+      "values": ["active", "deactivated"]
+    },
+    "public.payment_method": {
+      "name": "payment_method",
+      "schema": "public",
+      "values": ["card", "bank_transfer", "crypto", "unselected"]
+    },
+    "public.payment_status": {
+      "name": "payment_status",
+      "schema": "public",
+      "values": ["pending", "processing", "succeeded", "failed", "expired"]
+    },
+    "public.provider_operation_status": {
+      "name": "provider_operation_status",
+      "schema": "public",
+      "values": [
+        "creating",
+        "created",
+        "failed",
+        "indeterminate",
+        "reconciliation_required",
+        "expired"
+      ]
+    },
+    "public.user_status": {
+      "name": "user_status",
+      "schema": "public",
+      "values": ["active", "suspended", "disabled"]
+    },
+    "public.webhook_processing_outcome": {
+      "name": "webhook_processing_outcome",
+      "schema": "public",
+      "values": ["received", "processed", "ignored", "quarantined", "retryable_failure"]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

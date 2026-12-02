@@ -22,7 +22,8 @@
     "jobs:failed": "tsx src/jobs-cli.ts failed",
     "jobs:retry": "tsx src/jobs-cli.ts retry",
     "jobs:health": "tsx src/jobs-cli.ts health",
-    "crypto:deploy": "tsx src/crypto-deploy.ts"
+    "crypto:deploy": "tsx src/crypto-deploy.ts",
+    "eval:insights:local": "tsx src/modules/insights/eval-local-llm.ts"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",

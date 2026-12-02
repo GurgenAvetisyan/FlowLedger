@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { AppShell } from "@/components/layout/app-shell";
 import { DashboardPage } from "@/pages/dashboard-page";
+import { AiInsightsPage } from "@/pages/ai-insights-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { PlaceholderPage, type PlaceholderPageName } from "@/pages/placeholder-page";
 import { TransactionsPage } from "@/pages/transactions-page";
@@ -37,7 +38,7 @@ export default function ProtectedApp() {
           <Route path="payment-links" element={<PageTransition page={<PaymentLinksPage />} />} />
           <Route path="customers" element={<PlaceholderRoute page="customers" />} />
           <Route path="crypto" element={<PlaceholderRoute page="crypto" />} />
-          <Route path="ai-insights" element={<PlaceholderRoute page="ai-insights" />} />
+          <Route path="ai-insights" element={<PageTransition page={<AiInsightsPage />} />} />
           <Route path="settings" element={<PlaceholderRoute page="settings" />} />
           <Route path="*" element={<PageTransition page={<NotFoundPage />} />} />
         </Route>

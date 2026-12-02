@@ -5,6 +5,7 @@ import {
   bigint,
   foreignKey,
   index,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -66,6 +67,16 @@ export const cryptoSubmissionState = pgEnum("crypto_submission_state", [
   "mined",
   "failed",
   "ambiguous",
+]);
+export const insightsProviderMode = pgEnum("insights_provider_mode", [
+  "rules",
+  "ollama",
+  "openai_compatible",
+]);
+export const insightsSnapshotStatus = pgEnum("insights_snapshot_status", [
+  "pending",
+  "ready",
+  "failed",
 ]);
 
 export const users = pgTable(
@@ -727,5 +738,80 @@ export const cryptoSubmissionIntents = pgTable(
       sql`${table.failureReason} is null or length(${table.failureReason}) between 1 and 120`,
     ),
     index("crypto_submission_intents_state_updated_idx").on(table.state, table.updatedAt),
+  ],
+);
+
+export const financialInsightSnapshots = pgTable(
+  "financial_insight_snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    currency: text("currency").notNull().default("USD"),
+    periodKey: text("period_key").notNull(),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    contextFingerprint: text("context_fingerprint").notNull(),
+    contextSchemaVersion: text("context_schema_version").notNull(),
+    promptTemplateVersion: text("prompt_template_version").notNull(),
+    providerMode: insightsProviderMode("provider_mode").notNull(),
+    model: text("model"),
+    cacheKey: text("cache_key").notNull(),
+    status: insightsSnapshotStatus("status").notNull().default("pending"),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>(),
+    failureCode: text("failure_code"),
+    sourceDataAt: timestamp("source_data_at", { withTimezone: true }).notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("financial_insight_snapshots_merchant_cache_key_unique").on(
+      table.merchantId,
+      table.cacheKey,
+    ),
+    index("financial_insight_snapshots_merchant_period_updated_idx").on(
+      table.merchantId,
+      table.periodKey,
+      table.updatedAt,
+    ),
+    index("financial_insight_snapshots_status_updated_idx").on(table.status, table.updatedAt),
+    index("financial_insight_snapshots_expires_idx").on(table.expiresAt),
+    check("financial_insight_snapshots_currency_usd", sql`${table.currency} = 'USD'`),
+    check(
+      "financial_insight_snapshots_period_key_valid",
+      sql`length(${table.periodKey}) between 1 and 64`,
+    ),
+    check(
+      "financial_insight_snapshots_period_valid",
+      sql`${table.periodEnd} > ${table.periodStart}`,
+    ),
+    check(
+      "financial_insight_snapshots_fingerprint_valid",
+      sql`${table.contextFingerprint} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check("financial_insight_snapshots_cache_key_valid", sql`${table.cacheKey} ~ '^[a-f0-9]{64}$'`),
+    check(
+      "financial_insight_snapshots_schema_version_valid",
+      sql`length(${table.contextSchemaVersion}) between 1 and 32`,
+    ),
+    check(
+      "financial_insight_snapshots_prompt_version_valid",
+      sql`length(${table.promptTemplateVersion}) between 1 and 32`,
+    ),
+    check(
+      "financial_insight_snapshots_model_valid",
+      sql`${table.model} is null or length(btrim(${table.model})) between 1 and 120`,
+    ),
+    check(
+      "financial_insight_snapshots_ready_payload",
+      sql`${table.status} <> 'ready' or (${table.payloadJson} is not null and ${table.generatedAt} is not null)`,
+    ),
+    check(
+      "financial_insight_snapshots_failure_bounded",
+      sql`${table.failureCode} is null or length(${table.failureCode}) between 1 and 80`,
+    ),
   ],
 );

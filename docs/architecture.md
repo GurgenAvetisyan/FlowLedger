@@ -5,9 +5,9 @@
 FlowLedger is a modular-monolith demonstration of a secure merchant workspace. Its implemented
 server-side domains are identity, authentication, users, merchants, merchant memberships, payments,
 payment status history, merchant analytics, payment links, public checkout initiation, a default
-local payment simulator, optional Stripe test-mode Checkout, optional local Anvil crypto checkout with fictional mUSDC, and signed provider webhook
+local payment simulator, optional Stripe test-mode Checkout, optional local Anvil crypto checkout with fictional mUSDC, deterministic merchant financial insights and anomaly monitoring (with optional local Ollama or OpenAI-compatible LLM narration), and signed provider webhook
 reconciliation.
-Cryptocurrency, Stripe Connect, live charges, refunds/payouts, AI, and general-ledger accounting
+Cryptocurrency, Stripe Connect, live charges, refunds/payouts, and general-ledger accounting
 (beyond the optional local Anvil mUSDC demonstration) remain planned product areas rather than
 current capabilities. FlowLedger is not a production-ready
 financial platform. New modules and architecture changes require explicit approval and documentation
@@ -18,9 +18,9 @@ before implementation.
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
 - `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
-  modules. Its `auth`, `users`, `merchants`, `payments`, `payment-links`, and `payment-providers`
-  modules own the implemented server-side domains. App initialization is separate from the process
-  entrypoint so dependencies can be injected in tests.
+  modules. Its `auth`, `users`, `merchants`, `payments`, `payment-links`, `payment-providers`, and
+  `insights` modules own the implemented server-side domains. App initialization is separate from
+  the process entrypoint so dependencies can be injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
@@ -77,9 +77,9 @@ Anvil plus fictional mUSDC transfer evidence and confirmation thresholds. When
 `PAYMENT_PROVIDER=stripe`, checkout uses Stripe-hosted Checkout; only signed webhook verification
 or explicit reconciliation may confirm those payments. See [database.md](database.md),
 [payments.md](payments.md), [payment-links.md](payment-links.md),
-[payment-simulator.md](payment-simulator.md), [crypto-payments.md](crypto-payments.md),
-[stripe.md](stripe.md), [analytics.md](analytics.md), [authentication.md](authentication.md), and
-[security.md](security.md).
+`payment-simulator.md`, [crypto-payments.md](crypto-payments.md),
+[stripe.md](stripe.md), [analytics.md](analytics.md), [financial-insights.md](financial-insights.md),
+[authentication.md](authentication.md), and [security.md](security.md).
 
 ## Testing strategy
 

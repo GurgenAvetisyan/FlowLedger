@@ -137,4 +137,72 @@ describe("environment configuration", () => {
       }),
     ).toThrow(ZodError);
   });
+
+  it("defaults INSIGHTS_PROVIDER to rules without AI credentials and validates optional AI modes", () => {
+    const base = {
+      DATABASE_URL: "postgresql://user:password@localhost/flowledger",
+      REDIS_URL: "redis://localhost:6379",
+      SESSION_SECRET,
+      PUBLIC_APP_URL,
+    };
+    const defaultCfg = parseEnv(base);
+    expect(defaultCfg.INSIGHTS_PROVIDER).toBe("rules");
+    expect(defaultCfg.INSIGHTS_CACHE_TTL_SECONDS).toBe(300);
+    expect(defaultCfg.OPENAI_COMPATIBLE_API_KEY).toBeUndefined();
+
+    expect(() => parseEnv({ ...base, INSIGHTS_PROVIDER: "ollama" })).toThrow(ZodError);
+    expect(
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "ollama",
+        OLLAMA_BASE_URL: "http://ollama:11434",
+        OLLAMA_MODEL: "qwen2.5:1.5b",
+      }).OLLAMA_MODEL,
+    ).toBe("qwen2.5:1.5b");
+
+    expect(() =>
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "openai_compatible",
+        OPENAI_COMPATIBLE_BASE_URL: "http://api.openai.com/v1",
+        OPENAI_COMPATIBLE_MODEL: "gpt-4o-mini",
+        OPENAI_COMPATIBLE_API_KEY: "test-key",
+      }),
+    ).toThrow(ZodError);
+    expect(
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "openai_compatible",
+        OPENAI_COMPATIBLE_BASE_URL: "https://api.example.com/v1",
+        OPENAI_COMPATIBLE_MODEL: "gpt-4o-mini",
+        OPENAI_COMPATIBLE_API_KEY: "test-key",
+      }).INSIGHTS_PROVIDER,
+    ).toBe("openai_compatible");
+
+    // Ollama is strictly restricted to local/internal hosts without embedded credentials
+    expect(() =>
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "ollama",
+        OLLAMA_BASE_URL: "https://remote-ollama.example.com",
+        OLLAMA_MODEL: "qwen2.5:1.5b",
+      }),
+    ).toThrow(ZodError);
+    expect(() =>
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "ollama",
+        OLLAMA_BASE_URL: "http://user:pass@127.0.0.1:11434",
+        OLLAMA_MODEL: "qwen2.5:1.5b",
+      }),
+    ).toThrow(ZodError);
+    expect(
+      parseEnv({
+        ...base,
+        INSIGHTS_PROVIDER: "ollama",
+        OLLAMA_BASE_URL: "http://127.0.0.1:11434",
+        OLLAMA_MODEL: "qwen2.5:1.5b",
+      }).INSIGHTS_PROVIDER,
+    ).toBe("ollama");
+  });
 });

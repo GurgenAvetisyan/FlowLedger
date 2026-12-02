@@ -1,8 +1,9 @@
 # Database
 
 The schema persists identity, merchant membership, sandbox payments, payment status history,
-payment links, checkout sessions, payment-provider operations, and webhook processing records. It
-does not contain a general ledger, provider secrets, or AI data. Optional local crypto demonstration
+payment links, checkout sessions, payment-provider operations, webhook processing records, and
+validated financial insight snapshots. It does not contain a general ledger, vector embeddings,
+unbounded chat transcripts, or provider secrets. Optional local crypto demonstration
 tables store chain deployment metadata and transfer evidence only (never signing keys).
 
 ## Schema
@@ -189,6 +190,15 @@ Optional local crypto persistence (migration `0006_local_crypto_payments`) adds:
 - `crypto_submission_intents` — durable demo-funding submission idempotency
 
 These tables never store development signing keys. See [crypto-payments.md](crypto-payments.md).
+
+Financial insights snapshot persistence (migration `0007_financial_insight_snapshots`) adds:
+
+- `financial_insight_snapshots` — merchant-scoped validated deterministic contexts, grounded
+  narratives, context fingerprints (`context_schema_version`, `prompt_template_version`),
+  `provider_mode`, `model`, `source_data_at`, `generated_at`, `expires_at`, and generation status
+  (`pending | ready | failed`), keyed uniquely by `(merchant_id, cache_key)` with cascade delete
+  on `merchants`. No raw prompts, conversation histories, or transaction rows are duplicated in
+  this table. See [financial-insights.md](financial-insights.md).
 
 Generation is a development action. Migration is an explicit release/development action and is
 never part of API or worker startup. Inside Docker, apply committed migrations with:

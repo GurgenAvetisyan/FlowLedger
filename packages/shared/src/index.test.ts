@@ -16,6 +16,9 @@ import {
   paymentLinkListQuerySchema,
   publicPaymentLinkSchema,
   publicTokenSchema,
+  insightsAskRequestSchema,
+  insightsNarrativeResponseSchema,
+  insightsPeriodQuerySchema,
 } from "./index.js";
 
 describe("shared operational schemas", () => {
@@ -261,5 +264,75 @@ describe("shared authentication schemas", () => {
         memberships: [],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("shared financial insights schemas", () => {
+  it("validates bounded period queries and assistant questions", () => {
+    expect(insightsPeriodQuerySchema.parse({ preset: "7d" })).toEqual({
+      preset: "7d",
+      currency: "USD",
+    });
+    expect(insightsPeriodQuerySchema.safeParse({ preset: "7d", start: "2026-01-01" }).success).toBe(
+      false,
+    );
+    expect(
+      insightsPeriodQuerySchema.safeParse({ start: "2026-01-01", end: "2026-01-08" }).success,
+    ).toBe(true);
+    expect(insightsAskRequestSchema.safeParse({ question: "   " }).success).toBe(false);
+    expect(insightsAskRequestSchema.safeParse({ question: "x".repeat(1001) }).success).toBe(false);
+    expect(
+      insightsAskRequestSchema.parse({
+        question: "  How much revenue did my business generate? ",
+        preset: "30d",
+      }),
+    ).toEqual({
+      question: "How much revenue did my business generate?",
+      preset: "30d",
+      currency: "USD",
+    });
+  });
+
+  it("rejects non-finite scores, unknown statuses, and unexpected fields in narrative output", () => {
+    const valid = {
+      status: "answered",
+      providerMode: "rules",
+      authoritativeProvider: "rules",
+      isLlmGenerated: false,
+      fallbackUsed: false,
+      fallbackReason: null,
+      model: null,
+      category: "revenue_overview",
+      claimIds: ["revenue_recorded"],
+      summary: "Recorded gross revenue is $100.00.",
+      modelNote: null,
+      sections: [
+        {
+          title: "Revenue",
+          statement: "Gross successful revenue was $100.00.",
+          factIds: ["revenue.current"],
+        },
+      ],
+      evidenceFactIds: ["revenue.current"],
+      recommendationIds: ["no_immediate_action"],
+      suggestedActions: ["Continue monitoring payment reconciliation."],
+      dataLimitations: [],
+      disclaimer: "Rules-based deterministic financial analysis. Analytical aid only.",
+      generatedAt: "2026-12-01T12:00:00.000Z",
+      contextFingerprint: "a".repeat(64),
+      contextSchemaVersion: "1.0",
+      promptTemplateVersion: "2026-12-02.v3",
+      usage: null,
+    };
+    expect(insightsNarrativeResponseSchema.parse(valid)).toEqual(valid);
+    expect(
+      insightsNarrativeResponseSchema.safeParse({ ...valid, status: "invented" }).success,
+    ).toBe(false);
+    expect(
+      insightsNarrativeResponseSchema.safeParse({ ...valid, claimIds: ["unknown_claim"] }).success,
+    ).toBe(false);
+    expect(insightsNarrativeResponseSchema.safeParse({ ...valid, extraField: true }).success).toBe(
+      false,
+    );
   });
 });

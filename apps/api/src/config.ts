@@ -37,6 +37,41 @@ const urlWithProtocol = (protocols: readonly string[], label: string) =>
       message: `${label} must use ${protocols.join(" or ")}`,
     });
 
+function isLocalEndpointHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "[::1]" ||
+    normalized === "::1" ||
+    normalized === "ollama" ||
+    normalized.endsWith(".internal")
+  );
+}
+
+const ollamaEndpointUrl = (label: string) =>
+  z
+    .string()
+    .url()
+    .refine((value) => {
+      const parsed = new URL(value);
+      if (parsed.username || parsed.password) return false;
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+      return isLocalEndpointHost(parsed.hostname);
+    }, `${label} must target a local or internal Ollama host without embedded credentials`);
+
+const aiEndpointUrl = (label: string) =>
+  z
+    .string()
+    .url()
+    .refine((value) => {
+      const parsed = new URL(value);
+      if (parsed.username || parsed.password) return false;
+      if (parsed.protocol === "https:") return true;
+      if (parsed.protocol === "http:") return isLocalEndpointHost(parsed.hostname);
+      return false;
+    }, `${label} must use https (or http only for local/internal development endpoints) without embedded credentials`);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -148,6 +183,39 @@ const envSchema = z
     JOB_REMOVE_ON_FAIL: z.coerce.number().int().min(10).max(5_000).default(500),
     JOB_LOCK_DURATION_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
     JOB_STALLED_INTERVAL_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
+    INSIGHTS_PROVIDER: z.enum(["rules", "ollama", "openai_compatible"]).default("rules"),
+    INSIGHTS_CACHE_TTL_SECONDS: z.coerce.number().int().min(10).max(3_600).default(300),
+    INSIGHTS_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
+    INSIGHTS_MAX_QUESTION_LENGTH: z.coerce.number().int().min(50).max(1_000).default(1_000),
+    INSIGHTS_USER_RATE_LIMIT_WINDOW_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60 * 60 * 1_000)
+      .default(60_000),
+    INSIGHTS_USER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000).default(30),
+    INSIGHTS_MERCHANT_RATE_LIMIT_WINDOW_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60 * 60 * 1_000)
+      .default(60_000),
+    INSIGHTS_MERCHANT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000).default(60),
+    INSIGHTS_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+    INSIGHTS_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(2_048).default(600),
+    INSIGHTS_CONTEXT_TOKENS: z.coerce.number().int().min(1_024).max(16_384).default(4_096),
+    INSIGHTS_REFRESH_EVERY_MS: z.coerce
+      .number()
+      .int()
+      .min(30_000)
+      .max(60 * 60 * 1_000)
+      .default(300_000),
+    INSIGHTS_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
+    OLLAMA_BASE_URL: optionalString(ollamaEndpointUrl("OLLAMA_BASE_URL")),
+    OLLAMA_MODEL: optionalString(z.string().trim().min(1).max(120)),
+    OPENAI_COMPATIBLE_BASE_URL: optionalString(aiEndpointUrl("OPENAI_COMPATIBLE_BASE_URL")),
+    OPENAI_COMPATIBLE_MODEL: optionalString(z.string().trim().min(1).max(120)),
+    OPENAI_COMPATIBLE_API_KEY: optionalString(z.string().trim().min(1).max(512)),
     PUBLIC_APP_URL: optionalString(
       z
         .string()
@@ -268,6 +336,46 @@ const envSchema = z
           code: "custom",
           path: ["CRYPTO_DEMO_PRIVATE_KEY"],
           message: "Demo funding may only use the well-known local Anvil account #0 private key",
+        });
+      }
+    }
+    if (config.INSIGHTS_PROVIDER === "ollama") {
+      if (!config.OLLAMA_BASE_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OLLAMA_BASE_URL"],
+          message: "OLLAMA_BASE_URL is required when INSIGHTS_PROVIDER=ollama",
+        });
+      }
+      if (!config.OLLAMA_MODEL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OLLAMA_MODEL"],
+          message: "OLLAMA_MODEL is required when INSIGHTS_PROVIDER=ollama",
+        });
+      }
+    }
+    if (config.INSIGHTS_PROVIDER === "openai_compatible") {
+      if (!config.OPENAI_COMPATIBLE_BASE_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPENAI_COMPATIBLE_BASE_URL"],
+          message:
+            "OPENAI_COMPATIBLE_BASE_URL is required when INSIGHTS_PROVIDER=openai_compatible",
+        });
+      }
+      if (!config.OPENAI_COMPATIBLE_MODEL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPENAI_COMPATIBLE_MODEL"],
+          message: "OPENAI_COMPATIBLE_MODEL is required when INSIGHTS_PROVIDER=openai_compatible",
+        });
+      }
+      if (!config.OPENAI_COMPATIBLE_API_KEY) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPENAI_COMPATIBLE_API_KEY"],
+          message: "OPENAI_COMPATIBLE_API_KEY is required when INSIGHTS_PROVIDER=openai_compatible",
         });
       }
     }
