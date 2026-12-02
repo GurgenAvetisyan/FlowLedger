@@ -43,4 +43,5 @@ export interface AuthRepository {
     merchantName: string,
   ): Promise<RegisteredAccount>;
   membershipsForUser(userId: string): Promise<MembershipRecord[]>;
+  isPlatformOperator?(userId: string): Promise<boolean>;
 }

@@ -1,6 +1,7 @@
 import { healthResponseSchema, type AuthResponse, type Membership } from "@flowledger/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   Bot,
   ChevronDown,
   CircleDollarSign,
@@ -42,6 +43,12 @@ const navigation = [
   { href: "/ai-insights", label: "AI insights", icon: Bot },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
+
+const operatorNavigationItem = {
+  href: "/operations",
+  label: "Operations",
+  icon: Activity,
+} as const;
 
 export interface WorkspaceContext {
   session: AuthResponse;
@@ -93,10 +100,17 @@ function Brand() {
   );
 }
 
-function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+function Navigation({
+  isPlatformOperator,
+  onNavigate,
+}: {
+  isPlatformOperator: boolean;
+  onNavigate?: () => void;
+}) {
+  const items = isPlatformOperator ? [...navigation, operatorNavigationItem] : navigation;
   return (
     <nav aria-label="Primary navigation" className="space-y-1">
-      {navigation.map(({ href, label, icon: Icon }) => (
+      {items.map(({ href, label, icon: Icon }) => (
         <NavLink
           key={href}
           to={href}
@@ -189,7 +203,10 @@ function SidebarContent({
         </Badge>
       </div>
       <div className="mt-5 flex-1">
-        <Navigation onNavigate={onNavigate} />
+        <Navigation
+          isPlatformOperator={Boolean(session.platformOperator)}
+          onNavigate={onNavigate}
+        />
       </div>
       <Separator className="my-4" />
       <MerchantSummary session={session} membership={membership} />
@@ -220,7 +237,9 @@ export function AppShell() {
         queryKey.some(
           (key) =>
             typeof key === "string" &&
-            ["auth", "user", "merchant", "insights", "merchant-insights"].includes(key),
+            ["auth", "user", "merchant", "insights", "merchant-insights", "operations"].includes(
+              key,
+            ),
         ),
     });
     navigate("/login", { replace: true });
@@ -232,7 +251,10 @@ export function AppShell() {
       if (error instanceof ApiError && error.status === 401) finishLogout();
     },
   });
-  const current = navigation.find(({ href }) =>
+  const allNavItems = session.platformOperator
+    ? [...navigation, operatorNavigationItem]
+    : navigation;
+  const current = allNavItems.find(({ href }) =>
     href === "/" ? location.pathname === "/" : location.pathname.startsWith(href),
   );
 

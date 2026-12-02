@@ -1,10 +1,12 @@
 # Database
 
 The schema persists identity, merchant membership, sandbox payments, payment status history,
-payment links, checkout sessions, payment-provider operations, webhook processing records, and
-validated financial insight snapshots. It does not contain a general ledger, vector embeddings,
-unbounded chat transcripts, or provider secrets. Optional local crypto demonstration
-tables store chain deployment metadata and transfer evidence only (never signing keys).
+payment links, checkout sessions, payment-provider operations, webhook processing records,
+validated financial insight snapshots, and platform-operator AI Operations Agent tables
+(`platform_operators`, `operations_investigations`, `operations_investigation_events`). It does not
+contain a general ledger, vector embeddings, unbounded chat transcripts, or provider secrets.
+Optional local crypto demonstration tables store chain deployment metadata and transfer evidence
+only (never signing keys).
 
 ## Schema
 

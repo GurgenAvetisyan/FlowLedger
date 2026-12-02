@@ -78,6 +78,18 @@ export const insightsSnapshotStatus = pgEnum("insights_snapshot_status", [
   "ready",
   "failed",
 ]);
+export const platformOperatorRole = pgEnum("platform_operator_role", ["operator"]);
+export const platformOperatorStatus = pgEnum("platform_operator_status", ["active", "revoked"]);
+export const operationsInvestigationStatus = pgEnum("operations_investigation_status", [
+  "queued",
+  "running",
+  "completed",
+  "completed_with_fallback",
+  "inconclusive",
+  "failed",
+  "cancelled",
+  "timed_out",
+]);
 
 export const users = pgTable(
   "users",
@@ -812,6 +824,131 @@ export const financialInsightSnapshots = pgTable(
     check(
       "financial_insight_snapshots_failure_bounded",
       sql`${table.failureCode} is null or length(${table.failureCode}) between 1 and 80`,
+    ),
+  ],
+);
+
+export const platformOperators = pgTable(
+  "platform_operators",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: platformOperatorRole("role").notNull().default("operator"),
+    status: platformOperatorStatus("status").notNull().default("active"),
+    grantedBy: text("granted_by").notNull(),
+    note: text("note"),
+    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("platform_operators_status_updated_idx").on(table.status, table.updatedAt),
+    check(
+      "platform_operators_granted_by_valid",
+      sql`length(btrim(${table.grantedBy})) between 1 and 120`,
+    ),
+    check(
+      "platform_operators_note_bounded",
+      sql`${table.note} is null or length(${table.note}) <= 250`,
+    ),
+    check(
+      "platform_operators_revoked_consistency",
+      sql`${table.status} <> 'revoked' or ${table.revokedAt} is not null`,
+    ),
+  ],
+);
+
+export const operationsInvestigations = pgTable(
+  "operations_investigations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    requestedByUserId: uuid("requested_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    question: text("question").notNull(),
+    status: operationsInvestigationStatus("status").notNull().default("queued"),
+    terminationReason: text("termination_reason"),
+    configuredProvider: insightsProviderMode("configured_provider").notNull(),
+    authoritativeProvider: insightsProviderMode("authoritative_provider"),
+    model: text("model"),
+    isLlmGenerated: boolean("is_llm_generated").notNull().default(false),
+    fallbackUsed: boolean("fallback_used").notNull().default(false),
+    fallbackReason: text("fallback_reason"),
+    budgetJson: jsonb("budget_json").$type<Record<string, unknown>>().notNull(),
+    usageJson: jsonb("usage_json").$type<Record<string, unknown>>(),
+    reportJson: jsonb("report_json").$type<Record<string, unknown>>(),
+    evidenceJson: jsonb("evidence_json")
+      .$type<Array<Record<string, unknown>>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    traceJson: jsonb("trace_json")
+      .$type<Array<Record<string, unknown>>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    workerClaimToken: text("worker_claim_token"),
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("operations_investigations_user_created_idx").on(
+      table.requestedByUserId,
+      table.createdAt,
+    ),
+    index("operations_investigations_status_updated_idx").on(table.status, table.updatedAt),
+    index("operations_investigations_expires_idx").on(table.expiresAt),
+    check(
+      "operations_investigations_question_bounded",
+      sql`length(btrim(${table.question})) between 3 and 1000`,
+    ),
+    check(
+      "operations_investigations_termination_bounded",
+      sql`${table.terminationReason} is null or length(${table.terminationReason}) between 1 and 80`,
+    ),
+    check(
+      "operations_investigations_model_bounded",
+      sql`${table.model} is null or length(btrim(${table.model})) between 1 and 120`,
+    ),
+    check(
+      "operations_investigations_fallback_reason_bounded",
+      sql`${table.fallbackReason} is null or length(${table.fallbackReason}) between 1 and 120`,
+    ),
+    check(
+      "operations_investigations_claim_token_bounded",
+      sql`${table.workerClaimToken} is null or length(${table.workerClaimToken}) between 8 and 128`,
+    ),
+    check("operations_investigations_expires_valid", sql`${table.expiresAt} > ${table.createdAt}`),
+  ],
+);
+
+export const operationsInvestigationEvents = pgTable(
+  "operations_investigation_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    investigationId: uuid("investigation_id").references(() => operationsInvestigations.id, {
+      onDelete: "cascade",
+    }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    eventType: text("event_type").notNull(),
+    metadataJson: jsonb("metadata_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("operations_investigation_events_investigation_created_idx").on(
+      table.investigationId,
+      table.createdAt,
+    ),
+    index("operations_investigation_events_type_created_idx").on(table.eventType, table.createdAt),
+    check(
+      "operations_investigation_events_type_valid",
+      sql`${table.eventType} ~ '^[a-z][a-z0-9_]{1,63}$'`,
     ),
   ],
 );

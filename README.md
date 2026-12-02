@@ -33,7 +33,8 @@ custody are not implemented.
 - Optional Stripe test-mode hosted Checkout, signed webhooks, and bounded reconciliation
 - Optional local Anvil crypto checkout with fictional mUSDC, confirmation tracking, and credential-free demo transfers
 - Merchant-scoped Financial Insights with rolling Median/MAD anomaly detection, canonical evidence facts, default credential-free rules mode (not an LLM), optional Ollama / OpenAI-compatible providers, Redis caching/rate limits, and an evidence-grounded Assistant UI
-- BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, insight refresh sweeps, and recovery
+- Platform-operator AI Operations Agent with an allowlisted read-only diagnostic tool registry, bounded multi-step tool-calling loop, closed operational claim grounding, auditable execution traces, human-operated runbooks, default deterministic `rules` mode, optional local Ollama / OpenAI-compatible tool-calling, and a dedicated Operations Console UI
+- BullMQ background workers for reconciliation sweeps, checkout expiration, fee sync, insight refresh sweeps, operations investigations, and recovery
 - Development-only, idempotent fictional payment seed workflow
 - Independent liveness and dependency-readiness endpoints
 

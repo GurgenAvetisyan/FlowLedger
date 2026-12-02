@@ -7,7 +7,9 @@ or model downloads.
 
 The financial insights dashboard and assistant are analytical aids only. They do not provide
 financial or investment advice, do not act as a general-ledger accounting system, do not confirm
-fraud, and cannot execute or modify payments.
+fraud, and cannot execute or modify payments. System-wide operational diagnostics are handled
+separately by the platform-operator **AI Operations Agent** documented in
+[operations-agent.md](operations-agent.md).
 
 ## Architectural Separation
 

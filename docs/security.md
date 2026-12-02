@@ -58,6 +58,18 @@ host ports and is never exposed through `apps/web/server.mjs`. Host-native Ollam
 loopback (`127.0.0.1:11434`) rather than `0.0.0.0` unless explicit host firewall rules restrict
 access to a trusted local Docker bridge. See [financial-insights.md](financial-insights.md).
 
+The platform-operator **AI Operations Agent** (`modules/operations-agent/`) enforces a distinct
+database-backed `platform_operators` authorization boundary separate from merchant memberships.
+Ordinary merchant owners, admins, and viewers are denied with HTTP `403`, and operator revocation is
+revalidated in background workers before execution. The agent exposes only 8 allowlisted read-only
+diagnostic tools (`get_service_health`, `get_queue_metrics`, `get_payment_metrics`,
+`get_recent_errors`, `get_database_health`, `get_provider_status`, `get_deployment_info`, and
+`get_runbook`) with strict Zod input/output schemas, timeouts, byte caps, secret redaction,
+untrusted-data delimiters, duplicate-call loop protection, owner-safe distributed Redis concurrency
+limits (fail-closed on Redis outage), and closed operational claim grounding. It has zero shell,
+arbitrary SQL, Docker socket, filesystem, external HTTP, payment mutation, or queue-modification
+capabilities. See [operations-agent.md](operations-agent.md).
+
 Production API and web images (`apps/api/Dockerfile`, `apps/web/Dockerfile`) base on
 `node:24.22.3-alpine3.24` and run `apk upgrade --no-cache` during image builds to pull post-release
 Alpine security patches (verified at 0 HIGH / 0 CRITICAL by Trivy). Upgrading OS packages at build

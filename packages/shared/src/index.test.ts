@@ -19,6 +19,9 @@ import {
   insightsAskRequestSchema,
   insightsNarrativeResponseSchema,
   insightsPeriodQuerySchema,
+  createInvestigationRequestSchema,
+  evidenceIdSchema,
+  operationsToolNameSchema,
 } from "./index.js";
 
 describe("shared operational schemas", () => {
@@ -334,5 +337,25 @@ describe("shared financial insights schemas", () => {
     expect(insightsNarrativeResponseSchema.safeParse({ ...valid, extraField: true }).success).toBe(
       false,
     );
+  });
+
+  it("enforces strict Operations Agent request, tool allowlist, and evidence ID schemas", () => {
+    expect(createInvestigationRequestSchema.parse({ question: "  Check queue depth  " })).toEqual({
+      question: "Check queue depth",
+    });
+    expect(
+      createInvestigationRequestSchema.safeParse({
+        question: "Check health",
+        providerUrl: "http://evil.invalid",
+      }).success,
+    ).toBe(false);
+    expect(createInvestigationRequestSchema.safeParse({ question: "ab" }).success).toBe(false);
+    expect(createInvestigationRequestSchema.safeParse({ question: "a".repeat(1001) }).success).toBe(
+      false,
+    );
+    expect(operationsToolNameSchema.safeParse("get_service_health").success).toBe(true);
+    expect(operationsToolNameSchema.safeParse("execute_shell").success).toBe(false);
+    expect(evidenceIdSchema.safeParse("ev_get_queue_metrics_1").success).toBe(true);
+    expect(evidenceIdSchema.safeParse("fabricated_id").success).toBe(false);
   });
 });

@@ -23,7 +23,9 @@
     "jobs:retry": "tsx src/jobs-cli.ts retry",
     "jobs:health": "tsx src/jobs-cli.ts health",
     "crypto:deploy": "tsx src/crypto-deploy.ts",
-    "eval:insights:local": "tsx src/modules/insights/eval-local-llm.ts"
+    "eval:insights:local": "tsx src/modules/insights/eval-local-llm.ts",
+    "ops:operator": "tsx src/operations-operator-cli.ts",
+    "eval:operations:local": "tsx src/modules/operations-agent/eval-local-agent.ts"
   },
   "dependencies": {
     "@flowledger/shared": "workspace:*",

@@ -34,9 +34,14 @@ export function toMembership(membership: MembershipRecord): Membership {
   });
 }
 
-export function toAuthResponse(user: UserRecord, memberships: MembershipRecord[]): AuthResponse {
+export function toAuthResponse(
+  user: UserRecord,
+  memberships: MembershipRecord[],
+  platformOperator = false,
+): AuthResponse {
   return authResponseSchema.parse({
     user: toPublicUser(user),
     memberships: memberships.map(toMembership),
+    platformOperator,
   });
 }

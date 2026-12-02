@@ -38,7 +38,7 @@ export function createInsightsProviderBundle(
     | "OPENAI_COMPATIBLE_BASE_URL"
     | "OPENAI_COMPATIBLE_MODEL"
     | "OPENAI_COMPATIBLE_API_KEY"
-  >,
+  > & { AI_PROVIDER_SHARED_MAX_CONCURRENCY?: number },
   factoryOptions?: InsightsProviderFactoryOptions | (() => Date),
 ): InsightsProviderBundle {
   const options: InsightsProviderFactoryOptions =
@@ -47,18 +47,36 @@ export function createInsightsProviderBundle(
   const rulesProvider = new RulesInsightsProvider(now);
   const localLimiter = new ConcurrencyLimiter(config.INSIGHTS_MAX_CONCURRENCY);
 
-  const limiter: ProviderConcurrencyLimiter =
+  const featureDistributedLimiter =
     options.redis && config.INSIGHTS_PROVIDER !== "rules"
+      ? new DistributedConcurrencyLimiter({
+          redis: options.redis,
+          key: `flowledger:insights:concurrency:${config.INSIGHTS_PROVIDER}`,
+          maxConcurrent: config.INSIGHTS_MAX_CONCURRENCY,
+          leaseMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS + 5_000, 125_000),
+          operationTimeoutMs: options.redisOperationTimeoutMs ?? 1_500,
+          acquireTimeoutMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS, 5_000),
+        })
+      : null;
+
+  const sharedProviderLimiter =
+    options.redis && config.INSIGHTS_PROVIDER !== "rules"
+      ? new DistributedConcurrencyLimiter({
+          redis: options.redis,
+          key: `flowledger:ai:provider:concurrency:${config.INSIGHTS_PROVIDER}`,
+          maxConcurrent:
+            config.AI_PROVIDER_SHARED_MAX_CONCURRENCY ?? config.INSIGHTS_MAX_CONCURRENCY,
+          leaseMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS + 5_000, 125_000),
+          operationTimeoutMs: options.redisOperationTimeoutMs ?? 1_500,
+          acquireTimeoutMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS, 5_000),
+        })
+      : null;
+
+  const limiter: ProviderConcurrencyLimiter =
+    featureDistributedLimiter && sharedProviderLimiter
       ? new CompositeConcurrencyLimiter(
           localLimiter,
-          new DistributedConcurrencyLimiter({
-            redis: options.redis,
-            key: `flowledger:insights:concurrency:${config.INSIGHTS_PROVIDER}`,
-            maxConcurrent: config.INSIGHTS_MAX_CONCURRENCY,
-            leaseMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS + 5_000, 125_000),
-            operationTimeoutMs: options.redisOperationTimeoutMs ?? 1_500,
-            acquireTimeoutMs: Math.min(config.INSIGHTS_REQUEST_TIMEOUT_MS, 5_000),
-          }),
+          new CompositeConcurrencyLimiter(featureDistributedLimiter, sharedProviderLimiter),
         )
       : localLimiter;
 

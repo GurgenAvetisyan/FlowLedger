@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { merchantMembers, merchants, users } from "../../db/schema.js";
+import { merchantMembers, merchants, platformOperators, users } from "../../db/schema.js";
 import type {
   AuthRepository,
   MembershipRecord,
@@ -130,5 +130,14 @@ export class DrizzleAuthRepository implements AuthRepository {
         and(eq(merchants.id, merchantMembers.merchantId), eq(merchantMembers.userId, userId)),
       );
     return rows;
+  }
+
+  async isPlatformOperator(userId: string): Promise<boolean> {
+    const [row] = await this.database
+      .select({ userId: platformOperators.userId })
+      .from(platformOperators)
+      .where(and(eq(platformOperators.userId, userId), eq(platformOperators.status, "active")))
+      .limit(1);
+    return Boolean(row);
   }
 }

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { Worker, type Job } from "bullmq";
 import type { Redis } from "ioredis";
 import type { AppConfig } from "../../config.js";
@@ -35,9 +37,23 @@ import { JobDiscoveryService } from "./discovery.js";
 import { PaymentJobHandlers } from "./handlers.js";
 import {
   DEFAULT_WORKER_HEALTH_MAX_AGE_MS,
+  publishWorkerHealthToRedis,
   writeWorkerHealth,
   type WorkerHealthSnapshot,
 } from "./health.js";
+import { DistributedOperationsConcurrencyLimiter } from "../operations-agent/concurrency.js";
+import {
+  OperationsJobHandler,
+  OperationsJobQueue,
+  reconcileOperationsQueue,
+} from "../operations-agent/jobs.js";
+import { createOperationsProviderBundle } from "../operations-agent/providers/factory.js";
+import { DrizzleOperationsRepository } from "../operations-agent/repository.js";
+import { OperationsTelemetry } from "../operations-agent/telemetry.js";
+import {
+  createOperationsToolRegistry,
+  FLOWLEDGER_OPERATIONS_QUEUE_NAME,
+} from "../operations-agent/tools/collectors.js";
 import { getQueueCounts, createOpsQueue } from "./ops.js";
 import { PaymentJobQueue } from "./queue.js";
 import { registerJobSchedulers } from "./schedules.js";
@@ -101,10 +117,16 @@ export async function createWorkerRuntime(config: AppConfig) {
     maxRetriesPerRequest: null,
     enableOfflineQueue: false,
   });
+  const operationsWorkerConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: null,
+    enableOfflineQueue: false,
+  });
 
   await producerConnection.connect();
   await workerConnection.connect();
   await insightsWorkerConnection.connect();
+  await operationsWorkerConnection.connect();
 
   const coordination = new SimulatorCoordinationStore(
     createIORedisKeyValueStore(producerConnection),
@@ -191,6 +213,67 @@ export async function createWorkerRuntime(config: AppConfig) {
 
   const opsQueue = createOpsQueue({ connection: producerConnection });
 
+  const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const operationsRepository = new DrizzleOperationsRepository(database.db);
+  const operationsJobQueue = new OperationsJobQueue({
+    connection: producerConnection,
+    logger,
+    producerTimeoutMs: config.JOB_PRODUCER_TIMEOUT_MS,
+    removeOnComplete: config.JOB_REMOVE_ON_COMPLETE,
+    removeOnFail: config.JOB_REMOVE_ON_FAIL,
+  });
+  // Lease-safe recovery: only marks genuinely stale/orphaned running rows (never healthy peer workers).
+  const startupRecovery = await reconcileOperationsQueue(operationsRepository, operationsJobQueue, {
+    ownershipLeaseMs: config.OPERATIONS_AGENT_OWNERSHIP_LEASE_MS,
+    logger,
+  }).catch(() => ({ interruptedRunning: 0, rediscoveredQueued: 0, expiredQueued: 0 }));
+  if (
+    startupRecovery.interruptedRunning > 0 ||
+    startupRecovery.rediscoveredQueued > 0 ||
+    startupRecovery.expiredQueued > 0
+  ) {
+    logger.warn(startupRecovery, "Completed lease-safe operations queue recovery on startup");
+  }
+  const operationsTelemetry = new OperationsTelemetry();
+  const { configuredProvider: operationsProvider, fallbackProvider: operationsFallbackProvider } =
+    createOperationsProviderBundle(config);
+  const operationsToolRegistry = createOperationsToolRegistry({
+    config,
+    database,
+    redis: producerConnection,
+    queueConnection: producerConnection,
+    appVersion: "0.1.0",
+    processStartedAt: new Date(startedAt),
+  });
+  const operationsConcurrencyLimiter = new DistributedOperationsConcurrencyLimiter(
+    producerConnection,
+    {
+      globalLimit: config.OPERATIONS_AGENT_GLOBAL_CONCURRENCY,
+      operatorLimit: config.OPERATIONS_AGENT_OPERATOR_CONCURRENCY,
+      leaseTtlMs: Math.max(
+        config.OPERATIONS_AGENT_OWNERSHIP_LEASE_MS,
+        config.OPERATIONS_AGENT_TIMEOUT_MS + 15_000,
+      ),
+      redisTimeoutMs: config.REDIS_OPERATION_TIMEOUT_MS,
+      ...(config.OPERATIONS_AGENT_PROVIDER !== "rules"
+        ? {
+            sharedProviderKey: `flowledger:ai:provider:concurrency:${config.OPERATIONS_AGENT_PROVIDER}`,
+            sharedProviderLimit: config.AI_PROVIDER_SHARED_MAX_CONCURRENCY,
+          }
+        : {}),
+    },
+  );
+  const operationsHandlers = new OperationsJobHandler({
+    repository: operationsRepository,
+    provider: operationsProvider,
+    fallbackProvider: operationsFallbackProvider,
+    registry: operationsToolRegistry,
+    concurrencyLimiter: operationsConcurrencyLimiter,
+    telemetry: operationsTelemetry,
+    logger,
+    ownershipLeaseMs: config.OPERATIONS_AGENT_OWNERSHIP_LEASE_MS,
+  });
+
   const refreshHealth = async (nextStatus: WorkerHealthSnapshot["status"], error?: string) => {
     status = nextStatus;
     const queueCounts = await getQueueCounts(opsQueue)
@@ -201,7 +284,8 @@ export async function createWorkerRuntime(config: AppConfig) {
         delayed: counts.delayed ?? 0,
       }))
       .catch((): WorkerHealthSnapshot["queue"] => null);
-    await writeWorkerHealth({
+    const snapshot: WorkerHealthSnapshot = {
+      workerId,
       status,
       startedAt,
       updatedAt: new Date().toISOString(),
@@ -209,7 +293,9 @@ export async function createWorkerRuntime(config: AppConfig) {
       lastSuccessfulSweepAt,
       queue: queueCounts,
       error,
-    });
+    };
+    await writeWorkerHealth(snapshot);
+    await publishWorkerHealthToRedis(producerConnection, snapshot).catch(() => undefined);
   };
 
   const worker = new Worker(FLOWLEDGER_QUEUE_NAME, async (job: Job) => handlers.process(job), {
@@ -245,6 +331,31 @@ export async function createWorkerRuntime(config: AppConfig) {
     logSanitizedError(logger, "Insights worker runtime error", error);
   });
 
+  const operationsShutdownController = new AbortController();
+  const operationsWorker = new Worker(
+    FLOWLEDGER_OPERATIONS_QUEUE_NAME,
+    async (job: Job) => operationsHandlers.process(job, operationsShutdownController.signal),
+    {
+      connection: operationsWorkerConnection,
+      prefix: FLOWLEDGER_QUEUE_PREFIX,
+      concurrency: config.OPERATIONS_AGENT_WORKER_CONCURRENCY,
+      lockDuration: Math.max(
+        config.JOB_LOCK_DURATION_MS,
+        config.OPERATIONS_AGENT_TIMEOUT_MS + 15_000,
+      ),
+      stalledInterval: config.JOB_STALLED_INTERVAL_MS,
+    },
+  );
+  operationsWorker.on("failed", (job, error) => {
+    logSanitizedError(logger, "Operations worker job failed", error, {
+      jobId: String(job?.id ?? ""),
+      jobName: job?.name ?? "unknown",
+    });
+  });
+  operationsWorker.on("error", (error) => {
+    logSanitizedError(logger, "Operations worker runtime error", error);
+  });
+
   worker.on("completed", (job) => {
     if (
       job.name === JOB_NAMES.paymentReconcileSweep ||
@@ -276,6 +387,15 @@ export async function createWorkerRuntime(config: AppConfig) {
   }, HEALTH_HEARTBEAT_INTERVAL_MS);
   healthHeartbeat.unref();
 
+  const operationsRecoveryInterval = setInterval(() => {
+    if (status !== "ready") return;
+    void reconcileOperationsQueue(operationsRepository, operationsJobQueue, {
+      ownershipLeaseMs: config.OPERATIONS_AGENT_OWNERSHIP_LEASE_MS,
+      logger,
+    }).catch(() => undefined);
+  }, 15_000);
+  operationsRecoveryInterval.unref();
+
   logger.info(
     {
       concurrency: config.JOB_WORKER_CONCURRENCY,
@@ -295,18 +415,22 @@ export async function createWorkerRuntime(config: AppConfig) {
     logger.info({ reason }, "Shutting down worker runtime");
     shutdownPromise = (async () => {
       clearInterval(healthHeartbeat);
+      clearInterval(operationsRecoveryInterval);
       await refreshHealth("draining");
       try {
         insightsShutdownController.abort();
+        operationsShutdownController.abort();
         await bounded(
           (async () => {
-            await Promise.all([worker.close(), insightsWorker.close()]);
+            await Promise.all([worker.close(), insightsWorker.close(), operationsWorker.close()]);
             await jobQueue.close();
             await insightsJobQueue.close();
+            await operationsJobQueue.close();
             await opsQueue.close();
             await producerConnection.quit();
             await workerConnection.quit();
             await insightsWorkerConnection.quit();
+            await operationsWorkerConnection.quit();
             await database.close();
           })(),
           config.SHUTDOWN_TIMEOUT_MS,
@@ -325,8 +449,10 @@ export async function createWorkerRuntime(config: AppConfig) {
     logger,
     worker,
     insightsWorker,
+    operationsWorker,
     jobQueue,
     insightsJobQueue,
+    operationsJobQueue,
     shutdown,
     refreshHealth,
   };

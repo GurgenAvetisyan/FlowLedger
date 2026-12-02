@@ -94,6 +94,7 @@ export const authResponseSchema = z
   .object({
     user: publicUserSchema,
     memberships: z.array(membershipSchema),
+    platformOperator: z.boolean().default(false),
   })
   .strict();
 
@@ -485,3 +486,4 @@ export type CheckoutInitiationResponse = z.infer<typeof checkoutInitiationRespon
 export type CheckoutPublicStatus = z.infer<typeof checkoutPublicStatusSchema>;
 
 export * from "./insights.js";
+export * from "./operations.js";

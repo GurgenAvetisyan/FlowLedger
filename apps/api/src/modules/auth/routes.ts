@@ -135,12 +135,15 @@ export function configureAuthRoutes(router: Router, options: AuthRouteOptions): 
         throw new HttpError(401, "Invalid email or password");
       }
       const memberships = await options.repository.membershipsForUser(user.id);
+      const platformOperator = options.repository.isPlatformOperator
+        ? await options.repository.isPlatformOperator(user.id)
+        : false;
       await regenerate(request);
       request.session.userId = user.id;
       await save(request);
       response
         .set("Cache-Control", "private, no-store")
-        .json(authResponseSchema.parse(toAuthResponse(user, memberships)));
+        .json(authResponseSchema.parse(toAuthResponse(user, memberships, platformOperator)));
     }),
   );
 
@@ -169,9 +172,12 @@ export function configureAuthRoutes(router: Router, options: AuthRouteOptions): 
       if (!user) throw new HttpError(401, "Authentication required");
       if (user.status !== "active") throw new HttpError(403, "Account unavailable");
       const memberships = await options.repository.membershipsForUser(user.id);
+      const platformOperator = options.repository.isPlatformOperator
+        ? await options.repository.isPlatformOperator(user.id)
+        : false;
       response
         .set("Cache-Control", "private, no-store")
-        .json(authResponseSchema.parse(toAuthResponse(user, memberships)));
+        .json(authResponseSchema.parse(toAuthResponse(user, memberships, platformOperator)));
     }),
   );
 }

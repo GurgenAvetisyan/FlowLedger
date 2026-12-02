@@ -211,6 +211,38 @@ const envSchema = z
       .max(60 * 60 * 1_000)
       .default(300_000),
     INSIGHTS_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
+    OPERATIONS_AGENT_PROVIDER: z.enum(["rules", "ollama", "openai_compatible"]).default("rules"),
+    OPERATIONS_AGENT_MODEL: optionalString(z.string().trim().min(1).max(120)),
+    OPERATIONS_AGENT_MAX_ITERATIONS: z.coerce.number().int().min(1).max(12).default(6),
+    OPERATIONS_AGENT_MAX_TOOL_CALLS: z.coerce.number().int().min(1).max(20).default(8),
+    OPERATIONS_AGENT_MAX_PARALLEL_TOOLS: z.coerce.number().int().min(1).max(4).default(2),
+    OPERATIONS_AGENT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(180_000).default(120_000),
+    OPERATIONS_AGENT_PROVIDER_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(2_000)
+      .max(120_000)
+      .default(45_000),
+    OPERATIONS_AGENT_MAX_QUESTION_LENGTH: z.coerce.number().int().min(50).max(1_000).default(1_000),
+    OPERATIONS_AGENT_GLOBAL_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+    OPERATIONS_AGENT_OPERATOR_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
+    OPERATIONS_AGENT_OWNERSHIP_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(120_000)
+      .default(30_000),
+    AI_PROVIDER_SHARED_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+    OPERATIONS_AGENT_RATE_LIMIT_WINDOW_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60 * 60 * 1_000)
+      .default(60_000),
+    OPERATIONS_AGENT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(500).default(20),
+    OPERATIONS_AGENT_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+    APP_BUILD_COMMIT: optionalString(z.string().trim().min(4).max(64)),
+    APP_DEPLOYED_AT: optionalString(z.string().datetime({ offset: true })),
     OLLAMA_BASE_URL: optionalString(ollamaEndpointUrl("OLLAMA_BASE_URL")),
     OLLAMA_MODEL: optionalString(z.string().trim().min(1).max(120)),
     OPENAI_COMPATIBLE_BASE_URL: optionalString(aiEndpointUrl("OPENAI_COMPATIBLE_BASE_URL")),
@@ -376,6 +408,49 @@ const envSchema = z
           code: "custom",
           path: ["OPENAI_COMPATIBLE_API_KEY"],
           message: "OPENAI_COMPATIBLE_API_KEY is required when INSIGHTS_PROVIDER=openai_compatible",
+        });
+      }
+    }
+    if (config.OPERATIONS_AGENT_PROVIDER === "ollama") {
+      if (!config.OLLAMA_BASE_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OLLAMA_BASE_URL"],
+          message: "OLLAMA_BASE_URL is required when OPERATIONS_AGENT_PROVIDER=ollama",
+        });
+      }
+      if (!config.OPERATIONS_AGENT_MODEL && !config.OLLAMA_MODEL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPERATIONS_AGENT_MODEL"],
+          message:
+            "OPERATIONS_AGENT_MODEL or OLLAMA_MODEL is required when OPERATIONS_AGENT_PROVIDER=ollama",
+        });
+      }
+    }
+    if (config.OPERATIONS_AGENT_PROVIDER === "openai_compatible") {
+      if (!config.OPENAI_COMPATIBLE_BASE_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPENAI_COMPATIBLE_BASE_URL"],
+          message:
+            "OPENAI_COMPATIBLE_BASE_URL is required when OPERATIONS_AGENT_PROVIDER=openai_compatible",
+        });
+      }
+      if (!config.OPERATIONS_AGENT_MODEL && !config.OPENAI_COMPATIBLE_MODEL) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPERATIONS_AGENT_MODEL"],
+          message:
+            "OPERATIONS_AGENT_MODEL or OPENAI_COMPATIBLE_MODEL is required when OPERATIONS_AGENT_PROVIDER=openai_compatible",
+        });
+      }
+      if (!config.OPENAI_COMPATIBLE_API_KEY) {
+        context.addIssue({
+          code: "custom",
+          path: ["OPENAI_COMPATIBLE_API_KEY"],
+          message:
+            "OPENAI_COMPATIBLE_API_KEY is required when OPERATIONS_AGENT_PROVIDER=openai_compatible",
         });
       }
     }

@@ -28,6 +28,7 @@ not start Express.
 
 - Payment queue name: `flowledger-payments`
 - Insights queue name: `flowledger-insights` (isolated worker instance with `INSIGHTS_WORKER_CONCURRENCY`, ensuring AI provider delays never stall payment reconciliation)
+- Operations Agent queue name: `flowledger-operations` (dedicated BullMQ worker connection with `OPERATIONS_AGENT_WORKER_CONCURRENCY`, `attempts: 1`, operator authorization revalidation, owner-safe distributed concurrency leases, and startup interruption recovery marking orphaned `running` records as `worker_interrupted`)
 - Key prefix: `flowledger:bull`
 - Dedicated ioredis connections for producers and workers
 - Producer `maxRetriesPerRequest` is bounded so HTTP/CLI enqueue failures return quickly
@@ -51,6 +52,7 @@ local setup simple; a production deployment may isolate queue Redis later.
 | `provider.recover`        | Recover creating/indeterminate provider sessions through the same reconcile path                           |
 | `insights.refresh`        | Refresh one merchant's `financial_insight_snapshots` record with bounded concurrency and safe fallback     |
 | `insights.refresh.sweep`  | Scheduled deterministic (`rules` mode) refresh sweep across active merchants (`INSIGHTS_REFRESH_EVERY_MS`) |
+| `operations.investigate`  | Run a bounded, operator-authorized read-only Operations Agent investigation (`flowledger-operations`)      |
 
 Payloads contain internal identifiers and operational metadata only. Raw webhook bodies, customer
 emails, public tokens, and credentials are never placed in Redis jobs.

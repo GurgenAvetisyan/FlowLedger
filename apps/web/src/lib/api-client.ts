@@ -15,12 +15,17 @@ import {
   insightsOverviewResponseSchema,
   insightsRefreshResponseSchema,
   insightsStatusResponseSchema,
+  investigationDetailSchema,
+  investigationListResponseSchema,
+  operationsStatusResponseSchema,
   type AuthResponse,
+  type CreateInvestigationRequest,
   type DashboardQuery,
   type CreatePaymentLink,
   type InsightsAskRequest,
   type InsightsPeriodQuery,
   type InsightsRefreshRequest,
+  type InvestigationListQuery,
   type LoginRequest,
   type PaymentListQuery,
   type PaymentLinkListQuery,
@@ -336,6 +341,41 @@ export const insightsApi = {
       `/api/v1/merchants/${merchantId}/insights/ask`,
       insightsAskResponseSchema,
       input,
+      signal,
+    ),
+};
+
+export const operationsQueryKeys = {
+  all: ["operations"] as const,
+  status: () => [...operationsQueryKeys.all, "status"] as const,
+  list: (query: Partial<InvestigationListQuery>) =>
+    [...operationsQueryKeys.all, "list", query] as const,
+  detail: (id: string) => [...operationsQueryKeys.all, "detail", id] as const,
+};
+
+export const operationsApi = {
+  status: (signal?: AbortSignal) =>
+    request("/api/v1/operations/status", operationsStatusResponseSchema, { signal }),
+  list: (query: Partial<InvestigationListQuery> = {}, signal?: AbortSignal) =>
+    request(
+      `/api/v1/operations/investigations${queryString({ ...query })}`,
+      investigationListResponseSchema,
+      { signal },
+    ),
+  detail: (id: string, signal?: AbortSignal) =>
+    request(`/api/v1/operations/investigations/${id}`, investigationDetailSchema, { signal }),
+  create: (input: CreateInvestigationRequest, signal?: AbortSignal) =>
+    authenticatedJsonMutation(
+      "/api/v1/operations/investigations",
+      investigationDetailSchema,
+      input,
+      signal,
+    ),
+  cancel: (id: string, signal?: AbortSignal) =>
+    authenticatedJsonMutation(
+      `/api/v1/operations/investigations/${id}/cancel`,
+      investigationDetailSchema,
+      {},
       signal,
     ),
 };

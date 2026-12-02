@@ -40,6 +40,17 @@ import { configureInsightsRoutes } from "./modules/insights/routes.js";
 import { InsightsService } from "./modules/insights/service.js";
 import { InsightsTelemetry } from "./modules/insights/telemetry.js";
 import { createBullMqConnection } from "./modules/jobs/connection.js";
+import { OperationsJobQueue } from "./modules/operations-agent/jobs.js";
+import { createOperationsProviderBundle } from "./modules/operations-agent/providers/factory.js";
+import { OperationsRateLimiter } from "./modules/operations-agent/rate-limit.js";
+import { DrizzleOperationsRepository } from "./modules/operations-agent/repository.js";
+import { configureOperationsRoutes } from "./modules/operations-agent/routes.js";
+import { OperationsService } from "./modules/operations-agent/service.js";
+import { OperationsTelemetry } from "./modules/operations-agent/telemetry.js";
+import {
+  createOperationsToolRegistry,
+  RecentErrorRing,
+} from "./modules/operations-agent/tools/collectors.js";
 import { DrizzleAuthRepository } from "./modules/users/repository.js";
 import { createRedis, type RedisClientLike } from "./redis/client.js";
 import { createRuntime } from "./runtime.js";
@@ -203,6 +214,54 @@ export function createProductionRuntime(config: AppConfig) {
     maxQuestionLength: config.INSIGHTS_MAX_QUESTION_LENGTH,
     jobEnqueuer: insightsJobQueue,
   });
+  const operationsBullConnection = createBullMqConnection(config.REDIS_URL, {
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+  });
+  operationsBullConnection.on("error", (error: unknown) => {
+    logger.warn(
+      { errorType: error instanceof Error ? error.name : "UnknownError" },
+      "Operations queue Redis connection event",
+    );
+  });
+  const operationsJobQueue = new OperationsJobQueue({
+    connection: operationsBullConnection,
+    logger,
+    producerTimeoutMs: config.JOB_PRODUCER_TIMEOUT_MS,
+    removeOnComplete: config.JOB_REMOVE_ON_COMPLETE,
+    removeOnFail: config.JOB_REMOVE_ON_FAIL,
+  });
+  const operationsRepository = new DrizzleOperationsRepository(database.db);
+  const operationsTelemetry = new OperationsTelemetry();
+  const recentErrorRing = new RecentErrorRing(100);
+  const { configuredProvider: operationsProvider } = createOperationsProviderBundle(config);
+  const operationsToolRegistry = createOperationsToolRegistry({
+    config,
+    database,
+    redis: operationsBullConnection,
+    queueConnection: operationsBullConnection,
+    recentErrorRing,
+    appVersion: "0.1.0",
+    processStartedAt: new Date(),
+  });
+  const operationsRateLimiter = new OperationsRateLimiter(
+    operationsBullConnection,
+    config.SESSION_SECRET,
+    config.OPERATIONS_AGENT_RATE_LIMIT_WINDOW_MS,
+    config.OPERATIONS_AGENT_RATE_LIMIT_MAX,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+  );
+  const operationsService = new OperationsService({
+    config,
+    repository: operationsRepository,
+    provider: operationsProvider,
+    registry: operationsToolRegistry,
+    jobQueue: operationsJobQueue,
+    queueConnection: operationsBullConnection,
+    telemetry: operationsTelemetry,
+    logger,
+  });
   const app = createApp({
     readiness: { postgres: database.check, redis: redis.check },
     logger,
@@ -258,6 +317,13 @@ export function createProductionRuntime(config: AppConfig) {
         csrf,
         allowedOrigins,
       });
+      configureOperationsRoutes(router, {
+        service: operationsService,
+        repository: operationsRepository,
+        rateLimiter: operationsRateLimiter,
+        csrf,
+        allowedOrigins,
+      });
       if (crypto) {
         configureCryptoRoutes(router, {
           database: database.db,
@@ -274,6 +340,12 @@ export function createProductionRuntime(config: AppConfig) {
   const managedRedis = {
     connect: () => redis.connect(),
     close: async () => {
+      await operationsJobQueue.close().catch(() => undefined);
+      if (operationsBullConnection.status !== "end") {
+        await operationsBullConnection.quit().catch(() => {
+          operationsBullConnection.disconnect();
+        });
+      }
       await insightsJobQueue.close().catch(() => undefined);
       if (insightsBullConnection.status !== "end") {
         await insightsBullConnection.quit().catch(() => {

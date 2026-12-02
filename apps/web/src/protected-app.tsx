@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { DashboardPage } from "@/pages/dashboard-page";
 import { AiInsightsPage } from "@/pages/ai-insights-page";
 import { NotFoundPage } from "@/pages/not-found-page";
+import { OperationsConsolePage } from "@/pages/operations-console-page";
 import { PlaceholderPage, type PlaceholderPageName } from "@/pages/placeholder-page";
 import { TransactionsPage } from "@/pages/transactions-page";
 import { PaymentLinksPage } from "@/pages/payment-links-page";
@@ -39,6 +40,7 @@ export default function ProtectedApp() {
           <Route path="customers" element={<PlaceholderRoute page="customers" />} />
           <Route path="crypto" element={<PlaceholderRoute page="crypto" />} />
           <Route path="ai-insights" element={<PageTransition page={<AiInsightsPage />} />} />
+          <Route path="operations" element={<PageTransition page={<OperationsConsolePage />} />} />
           <Route path="settings" element={<PlaceholderRoute page="settings" />} />
           <Route path="*" element={<PageTransition page={<NotFoundPage />} />} />
         </Route>

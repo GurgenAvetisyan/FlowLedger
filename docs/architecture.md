@@ -18,9 +18,9 @@ before implementation.
 - `apps/web` owns browser presentation and server-state orchestration. It calls relative `/api`
   paths so the deployment edge or Vite proxy controls routing.
 - `apps/api` owns HTTP concerns, environment validation, infrastructure lifecycles, and application
-  modules. Its `auth`, `users`, `merchants`, `payments`, `payment-links`, `payment-providers`, and
-  `insights` modules own the implemented server-side domains. App initialization is separate from
-  the process entrypoint so dependencies can be injected in tests.
+  modules. Its `auth`, `users`, `merchants`, `payments`, `payment-links`, `payment-providers`,
+  `insights`, and `operations-agent` modules own the implemented server-side domains. App
+  initialization is separate from the process entrypoint so dependencies can be injected in tests.
 - `packages/shared` owns intentionally public transport schemas and their inferred TypeScript types.
   It must not depend on either application or become a general dumping ground.
 
