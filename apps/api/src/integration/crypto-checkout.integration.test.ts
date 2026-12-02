@@ -81,6 +81,19 @@ async function mineBlocks(rpc: JsonRpcProvider, count: number): Promise<void> {
   await rpc.send("anvil_mine", [toBeHex(count)]);
 }
 
+function createTestRpcProvider(
+  targetRpcUrl: string,
+  chainId = Number(LOCAL_CRYPTO_CHAIN_ID),
+): JsonRpcProvider {
+  // Disable ethers' default 250ms _perform cache so immediate sequential Anvil transactions
+  // and snapshot/revert assertions always read live pending nonces and canonical chain state.
+  return new JsonRpcProvider(targetRpcUrl, chainId, {
+    staticNetwork: true,
+    batchMaxCount: 1,
+    cacheTimeout: -1,
+  });
+}
+
 async function deployMockUsdc(
   signer: Wallet,
   artifact: { abi: unknown; bytecode: string },
@@ -90,21 +103,26 @@ async function deployMockUsdc(
   deploymentTxHash: string | null;
   contract: Contract;
 }> {
-  const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
-  const deploymentIdentity = createDeploymentIdentityBytes();
-  const contract = await factory.deploy(signer.address, 1_000_000_000_000n, deploymentIdentity);
-  await contract.waitForDeployment();
-  const tokenAddress = normalizeAddress(await contract.getAddress());
   const provider = signer.provider;
   if (!(provider instanceof JsonRpcProvider)) {
     throw new Error("deployMockUsdc requires a JsonRpcProvider signer");
   }
+  const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
+  const deploymentIdentity = createDeploymentIdentityBytes();
+  const contract = await factory.deploy(signer.address, 1_000_000_000_000n, deploymentIdentity);
+  await contract.waitForDeployment();
+  const deployTx = contract.deploymentTransaction();
+  const deployReceipt = deployTx ? await deployTx.wait() : null;
+  if (deployTx && (!deployReceipt || deployReceipt.status !== 1)) {
+    throw new Error("MockUSDC deployment transaction did not confirm");
+  }
+  const tokenAddress = normalizeAddress(await contract.getAddress());
   const chainInstanceId = await readOnChainChainInstanceId(provider, tokenAddress);
   await assertTrustedDeployment(provider, tokenAddress, chainInstanceId);
   return {
     tokenAddress,
     chainInstanceId,
-    deploymentTxHash: contract.deploymentTransaction()?.hash ?? null,
+    deploymentTxHash: deployTx?.hash ?? null,
     contract: new Contract(tokenAddress, MOCK_USDC_ABI, provider),
   };
 }
@@ -215,18 +233,19 @@ describe("local crypto checkout real infrastructure", () => {
   ): Promise<string> {
     const activeRpcUrl = options?.rpcUrl ?? rpcUrl!;
     const activeTokenAddress = options?.tokenAddress ?? tokenAddress;
-    // Fresh provider/signer avoids ethers nonce caches drifting across Anvil mines.
-    const activeRpc = new JsonRpcProvider(activeRpcUrl, Number(LOCAL_CRYPTO_CHAIN_ID), {
-      staticNetwork: true,
-      batchMaxCount: 1,
-    });
-    const signer = new Wallet(ANVIL_DEV_PRIVATE_KEY, activeRpc);
-    const connected = new Contract(activeTokenAddress, MOCK_USDC_ABI, signer);
-    const nonce = await activeRpc.getTransactionCount(signer.address, "pending");
-    const response = await connected.transfer!(to, amount, { nonce });
-    const receipt = await response.wait();
-    if (!receipt || receipt.status !== 1) throw new Error("transfer failed");
-    return String(response.hash);
+    // Fresh uncached provider avoids ethers nonce caches drifting across Anvil mines.
+    const activeRpc = createTestRpcProvider(activeRpcUrl);
+    try {
+      const signer = new Wallet(ANVIL_DEV_PRIVATE_KEY, activeRpc);
+      const connected = new Contract(activeTokenAddress, MOCK_USDC_ABI, signer);
+      const nonce = await activeRpc.getTransactionCount(signer.address, "pending");
+      const response = await connected.transfer!(to, amount, { nonce });
+      const receipt = await response.wait();
+      if (!receipt || receipt.status !== 1) throw new Error("transfer failed");
+      return String(response.hash);
+    } finally {
+      await activeRpc.removeAllListeners();
+    }
   }
 
   async function confirmPayment(
@@ -246,7 +265,7 @@ describe("local crypto checkout real infrastructure", () => {
   }
 
   beforeAll(async () => {
-    rpc = new JsonRpcProvider(rpcUrl, Number(LOCAL_CRYPTO_CHAIN_ID), { staticNetwork: true });
+    rpc = createTestRpcProvider(rpcUrl);
     await assertLocalChain(rpc, LOCAL_CRYPTO_CHAIN_ID);
 
     await pool.query("drop schema if exists public cascade; create schema public");
@@ -290,9 +309,7 @@ describe("local crypto checkout real infrastructure", () => {
     reconciliation = new ProviderReconciliationService(database, provider, webhooks);
     paymentsRepo = new DrizzlePaymentRepository(database);
 
-    isolatedRpc = new JsonRpcProvider(isolatedRpcUrl, Number(LOCAL_CRYPTO_CHAIN_ID), {
-      staticNetwork: true,
-    });
+    isolatedRpc = createTestRpcProvider(isolatedRpcUrl);
     await assertLocalChain(isolatedRpc, LOCAL_CRYPTO_CHAIN_ID);
     const isolatedWallet = new Wallet(ANVIL_DEV_PRIVATE_KEY, isolatedRpc);
     const isolatedDeploy = await deployMockUsdc(isolatedWallet, artifact);
@@ -323,6 +340,8 @@ describe("local crypto checkout real infrastructure", () => {
   }, 90_000);
 
   afterAll(async () => {
+    await rpc?.removeAllListeners();
+    await isolatedRpc?.removeAllListeners();
     await pool.end();
   });
 
@@ -395,12 +414,22 @@ describe("local crypto checkout real infrastructure", () => {
     const artifact = await loadArtifact();
     const otherDeploy = await deployMockUsdc(funder, artifact);
     const otherAddress = otherDeploy.tokenAddress;
+    expect(otherAddress).not.toBe(tokenAddress);
+    expect(otherDeploy.chainInstanceId).not.toBe(chainInstanceId);
+    expect(otherDeploy.deploymentTxHash).toBeTruthy();
+
     const otherToken = new Contract(otherAddress, MOCK_USDC_ABI, funder);
     const tx = await otherToken.transfer!(
       ctx.intent.receivingAddress,
       ctx.intent.amountTokenAtomic,
     );
-    await tx.wait();
+    const receipt = await tx.wait();
+    expect(receipt?.status).toBe(1);
+    expect(normalizeAddress(receipt?.to ?? "")).toBe(otherAddress);
+    expect(await otherToken.balanceOf!(ctx.intent.receivingAddress)).toBe(
+      ctx.intent.amountTokenAtomic,
+    );
+
     await mineBlocks(rpc, 5);
     await reconciliation.reconcile(ctx.checkout.id);
 
@@ -409,12 +438,77 @@ describe("local crypto checkout real infrastructure", () => {
       .from(schema.payments)
       .where(eq(schema.payments.id, ctx.checkout.paymentId))
       .limit(1);
+    expect(payment?.status).toBe("pending");
     expect(payment?.status).not.toBe("succeeded");
     const evidence = await database
       .select()
       .from(schema.cryptoTransferEvidence)
       .where(eq(schema.cryptoTransferEvidence.paymentId, ctx.checkout.paymentId));
+    expect(evidence).toHaveLength(0);
     expect(evidence.every((row) => row.confirmationState !== "confirmed")).toBe(true);
+
+    const end = new Date(Date.now() + 60_000);
+    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    const metrics = await paymentsRepo.dashboard(ctx.userId, ctx.merchantId, {
+      interval: { start, end },
+      currency: "USD",
+    });
+    expect(metrics.access).toBe("authorized");
+    if (metrics.access !== "authorized" || !metrics.value) throw new Error("expected metrics");
+    expect(metrics.value.grossRevenueMinor).toBe("0");
+  }, 60_000);
+
+  it("executes immediate sequential deployment and transfers without stale nonce caching", async () => {
+    const artifact = await loadArtifact();
+    // Instant-mining isolated chain confirms in <250ms, exercising uncached sequential nonces.
+    const isolatedWallet = Wallet.createRandom().connect(isolatedRpc);
+    await isolatedRpc.send("anvil_setBalance", [isolatedWallet.address, toBeHex(10n ** 19n)]);
+    const isolatedAltDeploy = await deployMockUsdc(isolatedWallet, artifact);
+    const isolatedAltToken = new Contract(
+      isolatedAltDeploy.tokenAddress,
+      MOCK_USDC_ABI,
+      isolatedWallet,
+    );
+    const recipientA = Wallet.createRandom().address;
+    const recipientB = Wallet.createRandom().address;
+    const firstIsolatedTx = await isolatedAltToken.transfer!(recipientA, 1_500_000n);
+    const firstIsolatedReceipt = await firstIsolatedTx.wait();
+    const secondIsolatedTx = await isolatedAltToken.transfer!(recipientB, 2_500_000n);
+    const secondIsolatedReceipt = await secondIsolatedTx.wait();
+    expect(firstIsolatedReceipt?.status).toBe(1);
+    expect(secondIsolatedReceipt?.status).toBe(1);
+    expect(firstIsolatedTx.nonce).toBe(1);
+    expect(secondIsolatedTx.nonce).toBe(2);
+    expect(await isolatedAltToken.balanceOf!(recipientA)).toBe(1_500_000n);
+    expect(await isolatedAltToken.balanceOf!(recipientB)).toBe(2_500_000n);
+
+    // Primary chain immediate deploy -> transfer -> transfer using shared funder without delays.
+    const ctx = await createCheckout(1350n);
+    const nonceBefore = await rpc.getTransactionCount(funder.address, "pending");
+    const altDeploy = await deployMockUsdc(funder, artifact);
+    const altToken = new Contract(altDeploy.tokenAddress, MOCK_USDC_ABI, funder);
+    const altTx1 = await altToken.transfer!(
+      ctx.intent.receivingAddress,
+      ctx.intent.amountTokenAtomic,
+    );
+    const altReceipt1 = await altTx1.wait();
+    const altTx2 = await altToken.transfer!(Wallet.createRandom().address, 500_000n);
+    const altReceipt2 = await altTx2.wait();
+
+    expect(altDeploy.tokenAddress).not.toBe(tokenAddress);
+    expect(altReceipt1?.status).toBe(1);
+    expect(altReceipt2?.status).toBe(1);
+    expect(altTx1.nonce).toBe(nonceBefore + 1);
+    expect(altTx2.nonce).toBe(nonceBefore + 2);
+
+    await mineBlocks(rpc, 5);
+    await reconciliation.reconcile(ctx.checkout.id);
+    const [payment] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, ctx.checkout.paymentId))
+      .limit(1);
+    expect(payment?.status).toBe("pending");
   }, 60_000);
 
   it("rejects wrong receiving address transfers", async () => {
@@ -537,27 +631,28 @@ describe("local crypto checkout real infrastructure", () => {
 
   it("rejects reverted transaction evidence", async () => {
     const ctx = await createCheckout(1900n);
-    const freshRpc = new JsonRpcProvider(rpcUrl!, Number(LOCAL_CRYPTO_CHAIN_ID), {
-      staticNetwork: true,
-      batchMaxCount: 1,
-    });
-    const poor = Wallet.createRandom().connect(freshRpc);
-    await freshRpc.send("anvil_setBalance", [poor.address, toBeHex(10n ** 18n)]);
-    const data = token.interface.encodeFunctionData("transfer", [
-      ctx.intent.receivingAddress,
-      ctx.intent.amountTokenAtomic,
-    ]);
-    const response = await poor.sendTransaction({
-      to: tokenAddress,
-      data,
-      gasLimit: 120_000n,
-    });
-    const receipt = await response.wait().catch((error: { receipt?: { status?: number } }) => {
-      if (error.receipt) return error.receipt;
-      throw error;
-    });
-    expect(receipt?.status).toBe(0);
-    await mineBlocks(freshRpc, 5);
+    const freshRpc = createTestRpcProvider(rpcUrl!);
+    try {
+      const poor = Wallet.createRandom().connect(freshRpc);
+      await freshRpc.send("anvil_setBalance", [poor.address, toBeHex(10n ** 18n)]);
+      const data = token.interface.encodeFunctionData("transfer", [
+        ctx.intent.receivingAddress,
+        ctx.intent.amountTokenAtomic,
+      ]);
+      const response = await poor.sendTransaction({
+        to: tokenAddress,
+        data,
+        gasLimit: 120_000n,
+      });
+      const receipt = await response.wait().catch((error: { receipt?: { status?: number } }) => {
+        if (error.receipt) return error.receipt;
+        throw error;
+      });
+      expect(receipt?.status).toBe(0);
+      await mineBlocks(freshRpc, 5);
+    } finally {
+      await freshRpc.removeAllListeners();
+    }
 
     const session = await provider.retrieveCheckout(ctx.intent.providerSessionId);
     expect(session.paymentState).toBe("unpaid");
@@ -831,8 +926,12 @@ describe("local crypto checkout real infrastructure", () => {
   }, 60_000);
 
   it("rejects wrong chain ID RPC configuration", async () => {
-    const wrongChain = new JsonRpcProvider(rpcUrl, 1, { staticNetwork: true });
-    await expect(assertLocalChain(wrongChain, 1n)).rejects.toThrow(/local Anvil chain ID/i);
+    const wrongChain = createTestRpcProvider(rpcUrl!, 1);
+    try {
+      await expect(assertLocalChain(wrongChain, 1n)).rejects.toThrow(/local Anvil chain ID/i);
+    } finally {
+      await wrongChain.removeAllListeners();
+    }
   }, 15_000);
 
   it("registers distinct identities for same-genesis independent deployments", async () => {
