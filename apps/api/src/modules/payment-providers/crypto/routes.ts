@@ -1,25 +1,27 @@
 import { checkoutPublicStatusSchema, paymentLinkAmountSchema } from "@flowledger/shared";
 import type { Express, NextFunction, Request, Response } from "express";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../../db/client.js";
 import {
   checkoutSessions,
   cryptoPaymentIntents,
+  cryptoSubmissionIntents,
   cryptoTransferEvidence,
   merchants,
   paymentLinks,
+  paymentProviderSessions,
   payments,
 } from "../../../db/schema.js";
 import { HttpError } from "../../../middleware/errors.js";
 import type { CheckoutRateLimiter } from "../../payment-links/rate-limit.js";
+import type { ProviderReconciliationService } from "../reconciliation-service.js";
 import {
   LOCAL_CRYPTO_NETWORK_NAME,
   LOCAL_CRYPTO_TOKEN_NAME,
   LOCAL_CRYPTO_TOKEN_SYMBOL,
 } from "./constants.js";
 import { formatTokenAtomic } from "./money.js";
-import type { CryptoPaymentProvider } from "./provider.js";
 import type { CryptoRpcConfig } from "./rpc.js";
 import type { CryptoDemoSubmitter } from "./submit.js";
 
@@ -39,7 +41,7 @@ export function configureCryptoRoutes(
   app: Express,
   dependencies: {
     database: Db;
-    provider: CryptoPaymentProvider;
+    reconciliation: ProviderReconciliationService;
     submitter: CryptoDemoSubmitter;
     config: CryptoRpcConfig;
     checkoutRateLimiter: CheckoutRateLimiter;
@@ -55,6 +57,9 @@ export function configureCryptoRoutes(
     next();
   };
 
+  // Strictly observational read endpoint: never triggers provider RPC or mutates
+  // payment state on GET. Automatic background reconciliation and explicit
+  // POST .../refresh drive authoritative state transitions.
   app.get(
     "/api/v1/public/crypto/checkout/:sessionId",
     requireTrustedOrigin,
@@ -91,8 +96,30 @@ export function configureCryptoRoutes(
           .where(eq(cryptoTransferEvidence.intentId, row.intent.id))
           .orderBy(asc(cryptoTransferEvidence.observedAt));
 
+        const [activeSubmission] = await dependencies.database
+          .select({
+            state: cryptoSubmissionIntents.state,
+            txHash: cryptoSubmissionIntents.txHash,
+          })
+          .from(cryptoSubmissionIntents)
+          .where(
+            and(
+              eq(cryptoSubmissionIntents.paymentIntentId, row.intent.id),
+              ne(cryptoSubmissionIntents.state, "failed"),
+            ),
+          )
+          .orderBy(desc(cryptoSubmissionIntents.createdAt), desc(cryptoSubmissionIntents.id))
+          .limit(1);
+
         const matching = evidence.find((entry) => entry.matchedExpectedAmount);
-        response.json({
+        const fundingSubmitted =
+          Boolean(activeSubmission) ||
+          Boolean(
+            matching &&
+              matching.confirmationState !== "mismatched" &&
+              matching.confirmationState !== "orphaned",
+          );
+        response.set("Cache-Control", "private, no-store").json({
           providerSessionId: row.intent.providerSessionId,
           checkoutToken: row.checkout.publicToken,
           merchantName: row.merchant.name,
@@ -113,7 +140,8 @@ export function configureCryptoRoutes(
           requiredConfirmations: row.intent.requiredConfirmations,
           confirmationsObserved: matching?.confirmationsObserved ?? 0,
           confirmationState: matching?.confirmationState ?? null,
-          txHash: matching?.txHash ?? null,
+          txHash: matching?.txHash ?? activeSubmission?.txHash ?? null,
+          fundingSubmitted,
           paymentStatus: row.payment.status,
           expiresAt: row.intent.expiresAt.toISOString(),
           demoFundingEnabled: dependencies.config.demoFundingEnabled,
@@ -144,16 +172,20 @@ export function configureCryptoRoutes(
           idempotencyKey,
         });
         if (result.outcome === "rejected") {
-          response.status(409).json({ error: result.reason });
+          response.set("Cache-Control", "private, no-store").status(409).json({
+            error: result.reason,
+          });
           return;
         }
-        response.status(202).json(result);
+        response.set("Cache-Control", "private, no-store").status(202).json(result);
       } catch (error) {
         next(error);
       }
     },
   );
 
+  // Explicit state-changing reconciliation endpoint. Concurrent calls for the same
+  // session coalesce inside ProviderReconciliationService and serialize writes in Postgres.
   app.post(
     "/api/v1/public/crypto/checkout/:sessionId/refresh",
     requireTrustedOrigin,
@@ -161,7 +193,16 @@ export function configureCryptoRoutes(
       try {
         const sessionId = String(request.params.sessionId ?? "");
         await dependencies.checkoutRateLimiter.consume("crypto", clientIp(request), sessionId);
-        const providerSession = await dependencies.provider.retrieveCheckout(sessionId);
+        const [intent] = await dependencies.database
+          .select({ checkoutSessionId: cryptoPaymentIntents.checkoutSessionId })
+          .from(cryptoPaymentIntents)
+          .where(eq(cryptoPaymentIntents.providerSessionId, sessionId))
+          .limit(1);
+        if (!intent) {
+          response.status(404).json({ error: "Not found" });
+          return;
+        }
+        await dependencies.reconciliation.reconcileDetailed(intent.checkoutSessionId);
         const [payment] = await dependencies.database
           .select({
             status: payments.status,
@@ -169,13 +210,17 @@ export function configureCryptoRoutes(
             title: paymentLinks.title,
             merchantName: merchants.name,
             expiresAt: checkoutSessions.expiresAt,
-            providerStatus: payments.status,
+            providerStatus: paymentProviderSessions.status,
           })
           .from(cryptoPaymentIntents)
           .innerJoin(payments, eq(payments.id, cryptoPaymentIntents.paymentId))
           .innerJoin(
             checkoutSessions,
             eq(checkoutSessions.id, cryptoPaymentIntents.checkoutSessionId),
+          )
+          .leftJoin(
+            paymentProviderSessions,
+            eq(paymentProviderSessions.checkoutSessionId, checkoutSessions.id),
           )
           .innerJoin(paymentLinks, eq(paymentLinks.id, checkoutSessions.paymentLinkId))
           .innerJoin(merchants, eq(merchants.id, cryptoPaymentIntents.merchantId))
@@ -185,7 +230,7 @@ export function configureCryptoRoutes(
           response.status(404).json({ error: "Not found" });
           return;
         }
-        response.json(
+        response.set("Cache-Control", "private, no-store").json(
           checkoutPublicStatusSchema.parse({
             status: payment.status,
             amountMinor: payment.amountMinor.toString(),
@@ -193,7 +238,10 @@ export function configureCryptoRoutes(
             paymentTitle: payment.title,
             merchantName: payment.merchantName,
             expiresAt: payment.expiresAt.toISOString(),
-            providerStatus: providerSession.paymentState === "paid" ? "created" : "created",
+            providerStatus:
+              payment.providerStatus === "expired"
+                ? "failed"
+                : (payment.providerStatus ?? "not_applicable"),
           }),
         );
       } catch (error) {

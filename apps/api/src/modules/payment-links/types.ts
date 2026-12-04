@@ -57,4 +57,5 @@ export interface PaymentLinkRepository {
   publicLink(token: string, now?: Date): Promise<PublicPaymentLink | undefined>;
   initiateCheckout(token: string, request: CheckoutRequest, now?: Date): Promise<CheckoutResult>;
   publicStatus(token: string, now?: Date): Promise<CheckoutPublicStatus | undefined>;
+  findCheckoutSessionIdByToken?(token: string): Promise<string | undefined>;
 }

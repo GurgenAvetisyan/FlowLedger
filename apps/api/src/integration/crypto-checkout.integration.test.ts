@@ -10,9 +10,15 @@ import {
 } from "ethers";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
+import express from "express";
 import pg from "pg";
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as schema from "../db/schema.js";
+import { createLogger } from "../logger.js";
+import { JOB_NAMES } from "../modules/jobs/constants.js";
+import { JobDiscoveryService } from "../modules/jobs/discovery.js";
+import { PaymentJobHandlers } from "../modules/jobs/handlers.js";
 import {
   checkoutRequestFingerprint,
   DrizzlePaymentLinkRepository,
@@ -26,6 +32,7 @@ import {
 import { createDeploymentIdentityBytes } from "../modules/payment-providers/crypto/identity.js";
 import { usdMinorToTokenAtomic } from "../modules/payment-providers/crypto/money.js";
 import { CryptoPaymentProvider } from "../modules/payment-providers/crypto/provider.js";
+import { configureCryptoRoutes } from "../modules/payment-providers/crypto/routes.js";
 import {
   assertLocalChain,
   assertTrustedDeployment,
@@ -1195,5 +1202,258 @@ describe("local crypto checkout real infrastructure", () => {
       currency: "USD",
     });
     expect(after.value?.grossRevenueMinor).toBe("3200");
+  }, 90_000);
+
+  it("reconciles pending crypto payments even after earlier unpaid reconciliation sweeps", async () => {
+    const ctx = await createCheckout(15_000n);
+    const [operation] = await database
+      .select()
+      .from(schema.paymentProviderSessions)
+      .where(eq(schema.paymentProviderSessions.checkoutSessionId, ctx.checkout.id))
+      .limit(1);
+    expect(operation).toBeDefined();
+
+    // First sweep runs while unpaid (exact reproduction of pre-payment BullMQ sweep).
+    const beforePayStatus = await reconciliation.reconcile(ctx.checkout.id);
+    expect(beforePayStatus).toBe("created");
+
+    // Also simulate a legacy processed manual.reconciliation marker on webhook_events.
+    await database
+      .insert(schema.webhookEvents)
+      .values({
+        provider: "local_crypto",
+        providerEventId: `reconcile_${operation!.id.replaceAll("-", "")}`,
+        eventType: "manual.reconciliation",
+        providerObjectId: ctx.intent.providerSessionId,
+        outcome: "processed",
+        processedAt: new Date(),
+      })
+      .onConflictDoNothing();
+
+    // Transfer exact amount and confirm on-chain.
+    const txHash = await transferTokens(ctx.intent.receivingAddress, ctx.intent.amountTokenAtomic);
+    await mineBlocks(rpc, 4);
+
+    // First confirm evidence directly via retrieveCheckout while payment is still pending.
+    const retrieved = await provider.retrieveCheckout(ctx.intent.providerSessionId);
+    expect(retrieved.paymentState).toBe("paid");
+    const [pendingBeforeReconcile] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, ctx.checkout.paymentId))
+      .limit(1);
+    expect(pendingBeforeReconcile?.status).toBe("pending");
+
+    // Reconciling already-confirmed evidence with a pending payment transitions cleanly to succeeded.
+    const reconciledStatus = await reconciliation.reconcile(ctx.checkout.id);
+    expect(reconciledStatus).toBe("created");
+
+    const [settled] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, ctx.checkout.paymentId))
+      .limit(1);
+    expect(settled?.status).toBe("succeeded");
+    expect(settled?.succeededAt).not.toBeNull();
+    expect(settled?.feeMinor).toBe(0n);
+    expect(settled?.feeStatus).toBe("not_applicable");
+
+    const [evidence] = await database
+      .select()
+      .from(schema.cryptoTransferEvidence)
+      .where(eq(schema.cryptoTransferEvidence.paymentId, ctx.checkout.paymentId))
+      .limit(1);
+    expect(evidence?.confirmationState).toBe("confirmed");
+    expect(evidence?.txHash).toBe(txHash);
+
+    // Repeated reconciliation must never duplicate succeeded events or revenue.
+    await reconciliation.reconcile(ctx.checkout.id);
+    await reconciliation.reconcile(ctx.checkout.id);
+    const succeededEvents = await database
+      .select()
+      .from(schema.paymentEvents)
+      .where(
+        and(
+          eq(schema.paymentEvents.paymentId, ctx.checkout.paymentId),
+          eq(schema.paymentEvents.newStatus, "succeeded"),
+        ),
+      );
+    expect(succeededEvents).toHaveLength(1);
+
+    const end = new Date(Date.now() + 60_000);
+    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    const metrics = await paymentsRepo.dashboard(ctx.userId, ctx.merchantId, {
+      interval: { start, end },
+      currency: "USD",
+    });
+    expect(metrics.value?.grossRevenueMinor).toBe("15000");
+    expect(metrics.value?.netRevenueMinor).toBe("15000");
+    expect(metrics.value?.successfulPayments).toBe(1);
+    expect(metrics.value?.pendingPayments).toBe(0);
+  }, 90_000);
+
+  it("transitions from insufficient confirmations to succeeded without blocking later sweeps", async () => {
+    const highConfirmProvider = new CryptoPaymentProvider(
+      database,
+      { ...cryptoConfig, requiredConfirmations: 12 },
+      PUBLIC_APP_URL,
+    );
+    const highWebhooks = new ProviderWebhookService(database, highConfirmProvider);
+    const highRecon = new ProviderReconciliationService(
+      database,
+      highConfirmProvider,
+      highWebhooks,
+    );
+    const savedProvider = provider;
+    provider = highConfirmProvider;
+    const ctx = await createCheckout(4100n);
+    provider = savedProvider;
+
+    await transferTokens(ctx.intent.receivingAddress, ctx.intent.amountTokenAtomic);
+    await mineBlocks(rpc, 2);
+    // Sweep runs while confirmations are still below the 12-block threshold.
+    await highRecon.reconcile(ctx.checkout.id);
+    const [early] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, ctx.checkout.paymentId))
+      .limit(1);
+    expect(early?.status).toBe("pending");
+
+    await mineBlocks(rpc, 12);
+    await highRecon.reconcile(ctx.checkout.id);
+    const [confirmed] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, ctx.checkout.paymentId))
+      .limit(1);
+    expect(confirmed?.status).toBe("succeeded");
+  }, 60_000);
+
+  it("isolates historical incompatible chain intents during sweep so valid payments still settle", async () => {
+    // Prevent stale recoverable rows from earlier tests from occupying batch slots.
+    await pool.query("update payment_provider_sessions set updated_at = now()");
+
+    const historical = await createCheckout(5100n);
+    const valid = await createCheckout(5200n);
+    await pool.query(
+      `update crypto_payment_intents
+       set chain_instance_id = 'flchain_historical_incompatible_intent_0001'
+       where id = $1`,
+      [historical.intent.id],
+    );
+    await pool.query(
+      `update payment_provider_sessions
+       set updated_at = now() - interval '2 hours'
+       where checkout_session_id = $1`,
+      [historical.checkout.id],
+    );
+    await pool.query(
+      `update payment_provider_sessions
+       set updated_at = now() - interval '1 hour'
+       where checkout_session_id = $1`,
+      [valid.checkout.id],
+    );
+
+    // Pre-sweep while valid is still unpaid.
+    const discovery = new JobDiscoveryService(database, "local_crypto");
+    const handlers = new PaymentJobHandlers({
+      database,
+      discovery,
+      reconciliation,
+      logger: createLogger("silent"),
+      defaultBatchSize: 10,
+    });
+    await handlers.process({
+      id: "sweep-before-transfer",
+      name: JOB_NAMES.paymentReconcileSweep,
+      data: { batchSize: 10 },
+      attemptsMade: 0,
+    } as never);
+
+    // Pay the valid checkout and confirm on-chain.
+    await transferTokens(valid.intent.receivingAddress, valid.intent.amountTokenAtomic);
+    await mineBlocks(rpc, 4);
+
+    // Sweep processes the failing historical intent first, catches its error, and still settles valid.
+    const result = await handlers.process({
+      id: "sweep-after-transfer",
+      name: JOB_NAMES.paymentReconcileSweep,
+      data: { batchSize: 10 },
+      attemptsMade: 0,
+    } as never);
+    expect((result.outcomes as string[]).includes("error")).toBe(true);
+
+    const [historicalPayment] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, historical.checkout.paymentId))
+      .limit(1);
+    const [validPayment] = await database
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.id, valid.checkout.paymentId))
+      .limit(1);
+    expect(historicalPayment?.status).toBe("pending");
+    expect(validPayment?.status).toBe("succeeded");
+  }, 90_000);
+
+  it("blocks duplicate demo submissions across different idempotency keys and reconciles via HTTP routes", async () => {
+    const ctx = await createCheckout(6300n);
+    const app = express();
+    app.use(express.json());
+    configureCryptoRoutes(app, {
+      database,
+      reconciliation,
+      submitter,
+      config: cryptoConfig,
+      checkoutRateLimiter: { consume: async () => undefined } as never,
+      allowedOrigins: new Set([PUBLIC_APP_URL]),
+    });
+
+    // Concurrent calls with distinct idempotency keys must broadcast only once.
+    const [firstResp, secondResp] = await Promise.all([
+      request(app)
+        .post(`/api/v1/public/crypto/checkout/${ctx.intent.providerSessionId}/send-test-tokens`)
+        .set("Origin", PUBLIC_APP_URL)
+        .set("Idempotency-Key", `first-${randomUUID().replaceAll("-", "").slice(0, 16)}`)
+        .send({ checkoutToken: ctx.checkoutToken }),
+      request(app)
+        .post(`/api/v1/public/crypto/checkout/${ctx.intent.providerSessionId}/send-test-tokens`)
+        .set("Origin", PUBLIC_APP_URL)
+        .set("Idempotency-Key", `second-${randomUUID().replaceAll("-", "").slice(0, 16)}`)
+        .send({ checkoutToken: ctx.checkoutToken }),
+    ]);
+    const statuses = [firstResp.status, secondResp.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([202, 409]);
+
+    // Subsequent sequential call with yet another key must also return 409.
+    const thirdResp = await request(app)
+      .post(`/api/v1/public/crypto/checkout/${ctx.intent.providerSessionId}/send-test-tokens`)
+      .set("Origin", PUBLIC_APP_URL)
+      .set("Idempotency-Key", `third-${randomUUID().replaceAll("-", "").slice(0, 16)}`)
+      .send({ checkoutToken: ctx.checkoutToken });
+    expect(thirdResp.status).toBe(409);
+
+    expect(await token.balanceOf!(ctx.intent.receivingAddress)).toBe(ctx.intent.amountTokenAtomic);
+
+    await mineBlocks(rpc, 4);
+
+    // Public refresh transitions pending -> succeeded and returns authoritative state.
+    const refreshResp = await request(app)
+      .post(`/api/v1/public/crypto/checkout/${ctx.intent.providerSessionId}/refresh`)
+      .set("Origin", PUBLIC_APP_URL)
+      .send({});
+    expect(refreshResp.status).toBe(200);
+    expect(refreshResp.body.status).toBe("succeeded");
+    expect(refreshResp.body.providerStatus).toBe("created");
+
+    const sessionResp = await request(app)
+      .get(`/api/v1/public/crypto/checkout/${ctx.intent.providerSessionId}`)
+      .set("Origin", PUBLIC_APP_URL);
+    expect(sessionResp.status).toBe(200);
+    expect(sessionResp.body.paymentStatus).toBe("succeeded");
+    expect(sessionResp.body.fundingSubmitted).toBe(true);
+    expect(sessionResp.body.confirmationState).toBe("confirmed");
   }, 90_000);
 });

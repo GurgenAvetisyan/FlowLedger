@@ -1,10 +1,16 @@
 import {
   authResponseSchema,
+  changePasswordResponseSchema,
   csrfResponseSchema,
+  cryptoOverviewResponseSchema,
+  customerDetailResponseSchema,
+  customerListResponseSchema,
   dashboardMetricsSchema,
   checkoutInitiationResponseSchema,
   checkoutPublicStatusSchema,
   errorResponseSchema,
+  membershipSchema,
+  merchantSettingsResponseSchema,
   paymentLinkListResponseSchema,
   paymentLinkSummarySchema,
   publicPaymentLinkSchema,
@@ -18,8 +24,13 @@ import {
   investigationDetailSchema,
   investigationListResponseSchema,
   operationsStatusResponseSchema,
+  updateUserProfileResponseSchema,
   type AuthResponse,
+  type ChangePasswordRequest,
   type CreateInvestigationRequest,
+  type CryptoOverviewQuery,
+  type CustomerDetailQuery,
+  type CustomerListQuery,
   type DashboardQuery,
   type CreatePaymentLink,
   type InsightsAskRequest,
@@ -30,6 +41,8 @@ import {
   type PaymentListQuery,
   type PaymentLinkListQuery,
   type RegisterRequest,
+  type UpdateMerchantProfileRequest,
+  type UpdateUserProfileRequest,
 } from "@flowledger/shared";
 import { z } from "zod";
 import type { ZodType } from "zod";
@@ -91,9 +104,21 @@ export const authApi = {
   login: (input: LoginRequest) => authMutation("/api/v1/auth/login", input),
   register: (input: RegisterRequest) => authMutation("/api/v1/auth/register", input),
   logout: () => authMutation("/api/v1/auth/logout"),
+  updateProfile: (input: UpdateUserProfileRequest) =>
+    authenticatedJsonMutation(
+      "/api/v1/auth/profile",
+      updateUserProfileResponseSchema,
+      input,
+      undefined,
+      "PATCH",
+    ),
+  changePassword: (input: ChangePasswordRequest) =>
+    authenticatedJsonMutation("/api/v1/auth/change-password", changePasswordResponseSchema, input),
 };
 
-function queryString(values: Record<string, string | number | string[] | undefined>): string {
+function queryString(
+  values: Record<string, string | number | boolean | string[] | undefined>,
+): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
     if (value === undefined || value === "") continue;
@@ -140,10 +165,11 @@ async function authenticatedJsonMutation<T>(
   schema: ZodType<T>,
   body: unknown,
   signal?: AbortSignal,
+  method: "POST" | "PATCH" = "POST",
 ): Promise<T> {
   const token = await csrfToken();
   return request(path, schema, {
-    method: "POST",
+    method,
     headers: {
       "Content-Type": "application/json",
       "x-csrf-token": token,
@@ -269,6 +295,7 @@ const cryptoCheckoutSessionSchema = z
       .string()
       .regex(/^0x[a-fA-F0-9]{64}$/)
       .nullable(),
+    fundingSubmitted: z.boolean().optional(),
     paymentStatus: z.enum(["pending", "processing", "succeeded", "failed", "expired"]),
     expiresAt: z.string().datetime({ offset: true }),
     demoFundingEnabled: z.boolean(),
@@ -377,5 +404,58 @@ export const operationsApi = {
       investigationDetailSchema,
       {},
       signal,
+    ),
+};
+
+export const cryptoOverviewQueryKeys = {
+  all: ["merchant", "crypto"] as const,
+  overview: (merchantId: string, query: Partial<CryptoOverviewQuery>) =>
+    [...cryptoOverviewQueryKeys.all, merchantId, "overview", query] as const,
+};
+
+export const cryptoOverviewApi = {
+  overview: (merchantId: string, query: Partial<CryptoOverviewQuery>) =>
+    request(
+      `/api/v1/merchants/${merchantId}/crypto/overview${queryString({ ...query })}`,
+      cryptoOverviewResponseSchema,
+    ),
+};
+
+export const customersQueryKeys = {
+  all: ["merchant", "customers"] as const,
+  list: (merchantId: string, query: Partial<CustomerListQuery>) =>
+    [...customersQueryKeys.all, merchantId, "list", query] as const,
+  detail: (merchantId: string, query: Partial<CustomerDetailQuery>) =>
+    [...customersQueryKeys.all, merchantId, "detail", query] as const,
+};
+
+export const customersApi = {
+  list: (merchantId: string, query: Partial<CustomerListQuery>) =>
+    request(
+      `/api/v1/merchants/${merchantId}/customers${queryString({ ...query })}`,
+      customerListResponseSchema,
+    ),
+  detail: (merchantId: string, query: CustomerDetailQuery) =>
+    request(
+      `/api/v1/merchants/${merchantId}/customers/detail${queryString({ ...query })}`,
+      customerDetailResponseSchema,
+    ),
+};
+
+export const settingsQueryKeys = {
+  all: ["merchant", "settings"] as const,
+  detail: (merchantId: string) => [...settingsQueryKeys.all, merchantId] as const,
+};
+
+export const settingsApi = {
+  get: (merchantId: string) =>
+    request(`/api/v1/merchants/${merchantId}/settings`, merchantSettingsResponseSchema),
+  updateMerchantProfile: (merchantId: string, input: UpdateMerchantProfileRequest) =>
+    authenticatedJsonMutation(
+      `/api/v1/merchants/${merchantId}`,
+      membershipSchema,
+      input,
+      undefined,
+      "PATCH",
     ),
 };

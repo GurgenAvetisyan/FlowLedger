@@ -166,17 +166,28 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     return this.normalizeRow(row);
   }
 
-  async retrieveCheckout(sessionIdValue: string): Promise<ProviderCheckoutSession> {
+  async retrieveCheckout(
+    sessionIdValue: string,
+    now = new Date(),
+  ): Promise<ProviderCheckoutSession> {
     if (!sessionIdValue.startsWith("cs_sim_")) {
-      throw new Error("Unexpected simulator Checkout Session ID");
+      throw new DefiniteProviderError(
+        "Unexpected simulator Checkout Session ID",
+        "invalid_session_id",
+      );
     }
     const [row] = await this.database
       .select()
       .from(simulatorCheckoutStates)
       .where(eq(simulatorCheckoutStates.providerSessionId, sessionIdValue))
       .limit(1);
-    if (!row) throw new Error("Simulator checkout session was not found");
-    return this.normalizeRow(row);
+    if (!row) {
+      throw new DefiniteProviderError(
+        "Simulator checkout session was not found",
+        "session_not_found",
+      );
+    }
+    return this.normalizeRow(row, now);
   }
 
   verifyWebhook(payload: Buffer, signature: string): VerifiedProviderEvent {
@@ -424,7 +435,10 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     return { events, signedDeliveries };
   }
 
-  private normalizeRow(row: typeof simulatorCheckoutStates.$inferSelect): ProviderCheckoutSession {
+  private normalizeRow(
+    row: typeof simulatorCheckoutStates.$inferSelect,
+    now = new Date(),
+  ): ProviderCheckoutSession {
     if (row.currency !== "USD") throw new Error("Simulator currency must be USD");
     if (
       row.checkoutState !== "open" &&
@@ -440,6 +454,15 @@ export class LocalPaymentSimulator implements CheckoutProvider {
     ) {
       throw new Error("Simulator payment state is unsupported");
     }
+    // An unpaid open simulator session whose own provider expiration timestamp has
+    // elapsed is authoritatively expired. Completed sessions with unpaid async
+    // payments stay "complete" (processing) and are never blindly expired.
+    const effectiveCheckoutState =
+      row.checkoutState === "open" &&
+      row.paymentState === "unpaid" &&
+      row.expiresAt.getTime() <= now.getTime()
+        ? "expired"
+        : row.checkoutState;
     return toProviderSession(
       {
         providerSessionId: row.providerSessionId,
@@ -448,7 +471,7 @@ export class LocalPaymentSimulator implements CheckoutProvider {
         merchantId: row.merchantId,
         amountMinor: row.amountMinor,
         currency: "USD",
-        checkoutState: row.checkoutState,
+        checkoutState: effectiveCheckoutState,
         paymentState: row.paymentState,
         paymentIntentId: row.paymentIntentId,
         feeMinor: row.feeMinor,

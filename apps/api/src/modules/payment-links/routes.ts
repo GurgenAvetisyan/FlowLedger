@@ -16,6 +16,8 @@ import type { Request, RequestHandler, Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../../middleware/errors.js";
 import { asyncRoute, requireAuthentication } from "../auth/routes.js";
+import type { ProviderReconciliationService } from "../payment-providers/reconciliation-service.js";
+import { DefiniteProviderError } from "../payment-providers/types.js";
 import { checkoutRequestFingerprint } from "./repository.js";
 import type { CheckoutRateLimiter } from "./rate-limit.js";
 import type { PaymentLinkRepository, PaymentLinkResult } from "./types.js";
@@ -27,6 +29,7 @@ export interface PaymentLinkRouteOptions {
   rateLimiter: Pick<CheckoutRateLimiter, "consume">;
   csrf: CsrfUtilities;
   allowedOrigins: ReadonlySet<string>;
+  reconciliation?: Pick<ProviderReconciliationService, "reconcileDetailed">;
 }
 
 const idSchema = z.string().uuid();
@@ -202,12 +205,44 @@ export function configurePaymentLinkRoutes(
     }),
   );
 
+  // Strictly observational read endpoint: returns current persisted checkout state.
   router.get(
     "/api/v1/public/checkout/:token/status",
     asyncRoute(async (request, response) => {
       const token = publicTokenSchema.parse(request.params.token);
       await options.rateLimiter.consume("checkout", clientIp(request), token);
       const value = await options.repository.publicStatus(token, now());
+      if (!value) throw new HttpError(404, "Checkout not found");
+      response
+        .set("Cache-Control", "private, no-store")
+        .json(checkoutPublicStatusSchema.parse(value));
+    }),
+  );
+
+  // Explicit state-reconciling endpoint for provider-backed checkouts.
+  router.post(
+    "/api/v1/public/checkout/:token/refresh",
+    asyncRoute(async (request, response) => {
+      const origin = request.get("origin");
+      if (origin && !options.allowedOrigins.has(origin)) {
+        throw new HttpError(403, "Origin not allowed");
+      }
+      const token = publicTokenSchema.parse(request.params.token);
+      await options.rateLimiter.consume("checkout", clientIp(request), token);
+      const currentTime = now();
+      if (options.reconciliation && options.repository.findCheckoutSessionIdByToken) {
+        const checkoutSessionId = await options.repository.findCheckoutSessionIdByToken(token);
+        if (!checkoutSessionId) throw new HttpError(404, "Checkout not found");
+        try {
+          await options.reconciliation.reconcileDetailed(checkoutSessionId, currentTime);
+        } catch (error) {
+          // Sandbox checkouts have no provider operation row; return observational status cleanly.
+          if (!(error instanceof DefiniteProviderError && error.code === "session_not_found")) {
+            throw error;
+          }
+        }
+      }
+      const value = await options.repository.publicStatus(token, currentTime);
       if (!value) throw new HttpError(404, "Checkout not found");
       response
         .set("Cache-Control", "private, no-store")

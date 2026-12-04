@@ -1,9 +1,10 @@
-import type {
-  AgentMessage,
-  AgentProviderTurnResult,
-  AgentToolCallRequest,
-  AgentToolDescriptor,
-  OperationsAgentProvider,
+import {
+  OperationsProviderError,
+  type AgentMessage,
+  type AgentProviderTurnResult,
+  type AgentToolCallRequest,
+  type AgentToolDescriptor,
+  type OperationsAgentProvider,
 } from "../types.js";
 
 export interface OpenAiCompatibleAgentProviderConfig {
@@ -37,7 +38,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   if (!reader) {
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > maxBytes) {
-      throw new Error("PROVIDER_RESPONSE_TOO_LARGE");
+      throw new OperationsProviderError(
+        "provider_response_too_large",
+        "Provider response exceeded configured byte limit.",
+      );
     }
     return text;
   }
@@ -51,7 +55,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => undefined);
-      throw new Error("PROVIDER_RESPONSE_TOO_LARGE");
+      throw new OperationsProviderError(
+        "provider_response_too_large",
+        "Provider response exceeded configured byte limit.",
+      );
     }
     chunks.push(value);
   }
@@ -112,53 +119,121 @@ export class OpenAiCompatibleOperationsProvider implements OperationsAgentProvid
     signal: AbortSignal;
     iteration: number;
     maxResponseBytes: number;
+    responseSchema?: Record<string, unknown>;
   }): Promise<AgentProviderTurnResult> {
     const started = Date.now();
     const controller = new AbortController();
+    let providerTimedOut = false;
     const onParentAbort = () => controller.abort();
-    input.signal.addEventListener("abort", onParentAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (input.signal.aborted) {
+      controller.abort();
+    } else {
+      input.signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      providerTimedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
 
     try {
-      const response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          temperature: 0,
-          messages: toOpenAiMessages(input.messages),
-          tools: input.tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters,
-            },
-          })),
-          tool_choice: "auto",
-        }),
-        signal: controller.signal,
-      });
+      const hasTools = input.tools.length > 0;
+      const useJsonMode = !hasTools && input.responseSchema !== undefined;
+      const payload: Record<string, unknown> = {
+        model: this.model,
+        temperature: 0,
+        messages: toOpenAiMessages(input.messages),
+        ...(hasTools
+          ? {
+              tools: input.tools.map((tool) => ({
+                type: "function",
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                },
+              })),
+              tool_choice: "auto",
+            }
+          : {}),
+        ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
+      };
 
-      if (!response.ok) {
-        throw new Error(`OPENAI_COMPATIBLE_HTTP_${response.status}`);
+      let response: Response;
+      try {
+        response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error instanceof OperationsProviderError) throw error;
+        if (providerTimedOut) {
+          throw new OperationsProviderError(
+            "provider_request_timeout",
+            `OpenAI-compatible request timed out after ${this.timeoutMs}ms.`,
+          );
+        }
+        if (input.signal.aborted) {
+          throw new OperationsProviderError(
+            "operator_cancelled",
+            "OpenAI-compatible request aborted by caller signal.",
+          );
+        }
+        throw new OperationsProviderError(
+          "provider_network_error",
+          "OpenAI-compatible network request failed.",
+        );
       }
 
-      const rawBody = await readBoundedText(response, input.maxResponseBytes);
+      if (!response.ok) {
+        throw new OperationsProviderError(
+          "provider_http_error",
+          `OpenAI-compatible provider returned HTTP ${response.status}.`,
+          response.status,
+        );
+      }
+
+      let rawBody: string;
+      try {
+        rawBody = await readBoundedText(response, input.maxResponseBytes);
+      } catch (error) {
+        if (error instanceof OperationsProviderError) throw error;
+        if (providerTimedOut) {
+          throw new OperationsProviderError(
+            "provider_request_timeout",
+            `OpenAI-compatible response stream timed out after ${this.timeoutMs}ms.`,
+          );
+        }
+        if (input.signal.aborted) {
+          throw new OperationsProviderError(
+            "operator_cancelled",
+            "OpenAI-compatible response stream aborted by caller signal.",
+          );
+        }
+        throw new OperationsProviderError(
+          "provider_network_error",
+          "Failed while reading OpenAI-compatible response body.",
+        );
+      }
+
       let parsed: OpenAiChatResponse;
       try {
         parsed = JSON.parse(rawBody) as OpenAiChatResponse;
       } catch {
-        throw new Error("OPENAI_COMPATIBLE_MALFORMED_JSON");
+        throw new OperationsProviderError(
+          "provider_malformed_response",
+          "OpenAI-compatible provider returned malformed JSON payload.",
+        );
       }
 
       const latencyMs = Date.now() - started;
       const message = parsed.choices?.[0]?.message;
       const toolCallsRaw = message?.tool_calls;
-      if (Array.isArray(toolCallsRaw) && toolCallsRaw.length > 0) {
+      if (hasTools && Array.isArray(toolCallsRaw) && toolCallsRaw.length > 0) {
         const toolCalls: AgentToolCallRequest[] = toolCallsRaw.map((tc, index) => {
           let parsedArgs: unknown = {};
           if (typeof tc.function?.arguments === "string") {
@@ -188,7 +263,9 @@ export class OpenAiCompatibleOperationsProvider implements OperationsAgentProvid
         rawText: typeof message?.content === "string" ? message.content : "",
         latencyMs,
         model: parsed.model ?? this.model,
-        providerOutcome: "openai_final_response",
+        providerOutcome: useJsonMode
+          ? "openai_constrained_final_response"
+          : "openai_final_response",
       };
     } finally {
       clearTimeout(timer);

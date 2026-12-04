@@ -1,17 +1,21 @@
 import {
   authResponseSchema,
+  changePasswordRequestSchema,
+  changePasswordResponseSchema,
   csrfResponseSchema,
   loginRequestSchema,
   registerRequestSchema,
+  updateUserProfileRequestSchema,
+  updateUserProfileResponseSchema,
 } from "@flowledger/shared";
 import type { csrfSync } from "csrf-sync";
 import type { NextFunction, Request, RequestHandler, Response, Router } from "express";
 import { HttpError } from "../../middleware/errors.js";
 import { isDuplicateEmailError } from "../users/repository.js";
 import { clearSessionCookie } from "./cookies.js";
-import { toAuthResponse } from "./dto.js";
+import { toAuthResponse, toPublicUser } from "./dto.js";
 import { hashPassword, verifyPassword } from "./password.js";
-import type { LoginRateLimiter } from "./rate-limit.js";
+import type { LoginRateLimiter, PasswordChangeRateLimiter } from "./rate-limit.js";
 import type { AuthRepository } from "./types.js";
 
 type CsrfUtilities = ReturnType<typeof csrfSync>;
@@ -19,6 +23,8 @@ type CsrfUtilities = ReturnType<typeof csrfSync>;
 export interface AuthRouteOptions {
   repository: AuthRepository;
   rateLimiter: Pick<LoginRateLimiter, "consume">;
+  passwordChangeRateLimiter?: Pick<PasswordChangeRateLimiter, "consume">;
+  revokeUserSessions?: (userId: string) => Promise<number>;
   csrf: CsrfUtilities;
   allowedOrigins: ReadonlySet<string>;
   secureCookies: boolean;
@@ -178,6 +184,73 @@ export function configureAuthRoutes(router: Router, options: AuthRouteOptions): 
       response
         .set("Cache-Control", "private, no-store")
         .json(authResponseSchema.parse(toAuthResponse(user, memberships, platformOperator)));
+    }),
+  );
+
+  router.patch(
+    "/api/v1/auth/profile",
+    ...stateProtection,
+    requireAuthentication,
+    asyncRoute(async (request, response) => {
+      const userId = request.session.userId;
+      if (!userId) throw new HttpError(401, "Authentication required");
+      if (!options.repository.updateUserProfile) {
+        throw new HttpError(503, "Profile updates unavailable");
+      }
+      const input = updateUserProfileRequestSchema.parse(request.body);
+      const existing = await options.repository.findUserById(userId);
+      if (!existing) throw new HttpError(401, "Authentication required");
+      if (existing.status !== "active") throw new HttpError(403, "Account unavailable");
+      const updated = await options.repository.updateUserProfile(userId, input);
+      if (!updated) throw new HttpError(403, "Account unavailable");
+      response
+        .set("Cache-Control", "private, no-store")
+        .json(updateUserProfileResponseSchema.parse({ user: toPublicUser(updated) }));
+    }),
+  );
+
+  router.post(
+    "/api/v1/auth/change-password",
+    ...stateProtection,
+    requireAuthentication,
+    asyncRoute(async (request, response) => {
+      const userId = request.session.userId;
+      if (!userId) throw new HttpError(401, "Authentication required");
+      if (!options.repository.updateUserPassword) {
+        throw new HttpError(503, "Password updates unavailable");
+      }
+      if (options.passwordChangeRateLimiter) {
+        await options.passwordChangeRateLimiter.consume(
+          request.ip || request.socket.remoteAddress || "unknown",
+          userId,
+        );
+      }
+      const input = changePasswordRequestSchema.parse(request.body);
+      const user = await options.repository.findUserById(userId);
+      if (!user) throw new HttpError(401, "Authentication required");
+      if (user.status !== "active") throw new HttpError(403, "Account unavailable");
+      if (!(await verifyPassword(user.passwordHash, input.currentPassword))) {
+        throw new HttpError(401, "Current password is incorrect");
+      }
+      const nextHash = await hashPassword(input.newPassword);
+      const updated = await options.repository.updateUserPassword(userId, nextHash);
+      if (!updated) throw new HttpError(403, "Account unavailable");
+
+      if (options.revokeUserSessions) {
+        await options.revokeUserSessions(userId);
+      }
+      await new Promise<void>((resolve, reject) => {
+        request.session.destroy((error) =>
+          error ? reject(new HttpError(503, "Authentication unavailable")) : resolve(),
+        );
+      });
+      clearSessionCookie(response, options.secureCookies);
+      response.set("Cache-Control", "private, no-store").json(
+        changePasswordResponseSchema.parse({
+          status: "password_changed",
+          reauthenticationRequired: true,
+        }),
+      );
     }),
   );
 }

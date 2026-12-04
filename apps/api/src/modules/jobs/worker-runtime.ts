@@ -5,7 +5,7 @@ import type { Redis } from "ioredis";
 import type { AppConfig } from "../../config.js";
 import { createDatabase } from "../../db/client.js";
 import { createLogger, logSanitizedError } from "../../logger.js";
-import { createCheckoutProvider } from "../../startup.js";
+import { createProviderRegistry } from "../../startup.js";
 import { InsightsRedisCache } from "../insights/cache.js";
 import {
   FLOWLEDGER_INSIGHTS_QUEUE_NAME,
@@ -131,16 +131,37 @@ export async function createWorkerRuntime(config: AppConfig) {
   const coordination = new SimulatorCoordinationStore(
     createIORedisKeyValueStore(producerConnection),
   );
-  const { provider } = createCheckoutProvider(config, database.db, coordination);
-  const webhookService = new ProviderWebhookService(database.db, provider);
-  const reconciliation = new ProviderReconciliationService(database.db, provider, webhookService);
-  const discovery = new JobDiscoveryService(database.db, provider.id);
+  const { registry: providerRegistry, defaultProvider } = createProviderRegistry(
+    config,
+    database.db,
+    coordination,
+  );
+  const multiProviderEnabled = config.JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED;
+  const webhookService = new ProviderWebhookService(database.db, providerRegistry);
+  const reconciliation = new ProviderReconciliationService(
+    database.db,
+    providerRegistry,
+    webhookService,
+    multiProviderEnabled
+      ? {}
+      : {
+          escalatePermanentErrors: false,
+          escalateUnconfiguredProviders: false,
+        },
+  );
+  // Multi-provider discovery is explicitly gated by JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED
+  // so unreviewed historical live records are not mutated before remediation approval.
+  const discovery = new JobDiscoveryService(
+    database.db,
+    multiProviderEnabled ? null : defaultProvider.id,
+  );
   const handlers = new PaymentJobHandlers({
     database: database.db,
     discovery,
     reconciliation,
     logger,
     defaultBatchSize: config.JOB_BATCH_SIZE,
+    escalateExhaustedRetries: multiProviderEnabled,
   });
 
   const jobQueue = new PaymentJobQueue({
@@ -400,7 +421,9 @@ export async function createWorkerRuntime(config: AppConfig) {
     {
       concurrency: config.JOB_WORKER_CONCURRENCY,
       queue: FLOWLEDGER_QUEUE_NAME,
-      provider: provider.id,
+      provider: defaultProvider.id,
+      multiProviderReconciliationEnabled: multiProviderEnabled,
+      reconcilableProviders: providerRegistry.reconcilableProviderIds(),
       attempts: config.JOB_ATTEMPTS ?? DEFAULT_JOB_ATTEMPTS,
       backoffMs: config.JOB_BACKOFF_MS ?? DEFAULT_JOB_BACKOFF_MS,
       removeOnComplete: config.JOB_REMOVE_ON_COMPLETE ?? DEFAULT_REMOVE_ON_COMPLETE,

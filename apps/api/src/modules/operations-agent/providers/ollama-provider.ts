@@ -1,9 +1,10 @@
-import type {
-  AgentMessage,
-  AgentProviderTurnResult,
-  AgentToolCallRequest,
-  AgentToolDescriptor,
-  OperationsAgentProvider,
+import {
+  OperationsProviderError,
+  type AgentMessage,
+  type AgentProviderTurnResult,
+  type AgentToolCallRequest,
+  type AgentToolDescriptor,
+  type OperationsAgentProvider,
 } from "../types.js";
 
 export interface OllamaAgentProviderConfig {
@@ -36,7 +37,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   if (!reader) {
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > maxBytes) {
-      throw new Error("PROVIDER_RESPONSE_TOO_LARGE");
+      throw new OperationsProviderError(
+        "provider_response_too_large",
+        "Provider response exceeded configured byte limit.",
+      );
     }
     return text;
   }
@@ -50,7 +54,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => undefined);
-      throw new Error("PROVIDER_RESPONSE_TOO_LARGE");
+      throw new OperationsProviderError(
+        "provider_response_too_large",
+        "Provider response exceeded configured byte limit.",
+      );
     }
     chunks.push(value);
   }
@@ -119,56 +126,125 @@ export class OllamaOperationsProvider implements OperationsAgentProvider {
     signal: AbortSignal;
     iteration: number;
     maxResponseBytes: number;
+    responseSchema?: Record<string, unknown>;
   }): Promise<AgentProviderTurnResult> {
     const started = Date.now();
     const controller = new AbortController();
+    let providerTimedOut = false;
     const onParentAbort = () => controller.abort();
-    input.signal.addEventListener("abort", onParentAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (input.signal.aborted) {
+      controller.abort();
+    } else {
+      input.signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      providerTimedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
 
     try {
-      // Ollama local endpoint: explicitly omit any Authorization header.
-      const response = await this.fetchFn(`${this.baseUrl}/api/chat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const hasTools = input.tools.length > 0;
+      const useConstrainedSchema = !hasTools && input.responseSchema !== undefined;
+      const payload: Record<string, unknown> = {
+        model: this.model,
+        stream: false,
+        messages: toOllamaMessages(input.messages),
+        ...(hasTools
+          ? {
+              tools: input.tools.map((tool) => ({
+                type: "function",
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                },
+              })),
+            }
+          : {}),
+        ...(useConstrainedSchema ? { format: input.responseSchema } : {}),
+        options: {
+          temperature: 0,
+          repeat_penalty: 1.05,
+          num_ctx: this.contextTokens,
+          num_predict: useConstrainedSchema ? 650 : 900,
         },
-        body: JSON.stringify({
-          model: this.model,
-          stream: false,
-          messages: toOllamaMessages(input.messages),
-          tools: input.tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters,
-            },
-          })),
-          options: {
-            temperature: 0,
-            num_ctx: this.contextTokens,
-            num_predict: 900,
-          },
-        }),
-        signal: controller.signal,
-      });
+      };
 
-      if (!response.ok) {
-        throw new Error(`OLLAMA_HTTP_${response.status}`);
+      // Ollama local endpoint: explicitly omit any Authorization header.
+      let response: Response;
+      try {
+        response = await this.fetchFn(`${this.baseUrl}/api/chat`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error instanceof OperationsProviderError) throw error;
+        if (providerTimedOut) {
+          throw new OperationsProviderError(
+            "provider_request_timeout",
+            `Ollama request timed out after ${this.timeoutMs}ms.`,
+          );
+        }
+        if (input.signal.aborted) {
+          throw new OperationsProviderError(
+            "operator_cancelled",
+            "Ollama request aborted by caller signal.",
+          );
+        }
+        throw new OperationsProviderError(
+          "provider_network_error",
+          "Ollama network request failed.",
+        );
       }
 
-      const rawBody = await readBoundedText(response, input.maxResponseBytes);
+      if (!response.ok) {
+        throw new OperationsProviderError(
+          "provider_http_error",
+          `Ollama returned HTTP ${response.status}.`,
+          response.status,
+        );
+      }
+
+      let rawBody: string;
+      try {
+        rawBody = await readBoundedText(response, input.maxResponseBytes);
+      } catch (error) {
+        if (error instanceof OperationsProviderError) throw error;
+        if (providerTimedOut) {
+          throw new OperationsProviderError(
+            "provider_request_timeout",
+            `Ollama response stream timed out after ${this.timeoutMs}ms.`,
+          );
+        }
+        if (input.signal.aborted) {
+          throw new OperationsProviderError(
+            "operator_cancelled",
+            "Ollama response stream aborted by caller signal.",
+          );
+        }
+        throw new OperationsProviderError(
+          "provider_network_error",
+          "Failed while reading Ollama response body.",
+        );
+      }
+
       let parsed: OllamaChatResponse;
       try {
         parsed = JSON.parse(rawBody) as OllamaChatResponse;
       } catch {
-        throw new Error("OLLAMA_MALFORMED_JSON");
+        throw new OperationsProviderError(
+          "provider_malformed_response",
+          "Ollama returned malformed JSON payload.",
+        );
       }
 
       const latencyMs = Date.now() - started;
       const toolCallsRaw = parsed.message?.tool_calls;
-      if (Array.isArray(toolCallsRaw) && toolCallsRaw.length > 0) {
+      if (hasTools && Array.isArray(toolCallsRaw) && toolCallsRaw.length > 0) {
         const toolCalls: AgentToolCallRequest[] = toolCallsRaw.map((tc, index) => ({
           id:
             tc.id && tc.id.trim().length > 0 ? tc.id : `ollama_tc_${input.iteration}_${index + 1}`,
@@ -190,7 +266,9 @@ export class OllamaOperationsProvider implements OperationsAgentProvider {
         rawText: content,
         latencyMs,
         model: parsed.model ?? this.model,
-        providerOutcome: "ollama_final_response",
+        providerOutcome: useConstrainedSchema
+          ? "ollama_constrained_final_response"
+          : "ollama_final_response",
       };
     } finally {
       clearTimeout(timer);

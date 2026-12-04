@@ -1,4 +1,4 @@
-import { Interface, type JsonRpcProvider, type Log, zeroPadValue } from "ethers";
+import { Interface, ZeroAddress, type JsonRpcProvider, type Log, zeroPadValue } from "ethers";
 import { ERC20_TRANSFER_TOPIC, MOCK_USDC_ABI } from "./constants.js";
 import { normalizeAddress, withTimeout } from "./rpc.js";
 
@@ -17,6 +17,14 @@ export interface QualifyingTransfer {
   receiptStatus: number;
 }
 
+export interface TransferMismatch {
+  code: string;
+  txHash: string;
+  logIndex: number;
+  amount: bigint;
+  fromAddress: string;
+}
+
 export interface IntentExpectation {
   chainId: bigint;
   tokenAddress: string;
@@ -31,12 +39,12 @@ export async function verifyQualifyingTransfer(
   txHashHint?: string | null,
 ): Promise<{
   qualifying: QualifyingTransfer | null;
-  mismatches: Array<{ code: string; txHash: string; logIndex: number; amount: bigint }>;
+  mismatches: TransferMismatch[];
 }> {
   const latestBlock = await withTimeout(provider.getBlockNumber(), 5_000, "getBlockNumber");
   const token = normalizeAddress(expectation.tokenAddress);
   const receiving = normalizeAddress(expectation.receivingAddress);
-  const mismatches: Array<{ code: string; txHash: string; logIndex: number; amount: bigint }> = [];
+  const mismatches: TransferMismatch[] = [];
 
   const logs: Log[] = txHashHint
     ? await (async () => {
@@ -52,6 +60,7 @@ export async function verifyQualifyingTransfer(
             txHash: receipt.hash,
             logIndex: -1,
             amount: 0n,
+            fromAddress: receipt.from ? normalizeAddress(receipt.from) : ZeroAddress,
           });
           return [] as Log[];
         }
@@ -82,6 +91,7 @@ export async function verifyQualifyingTransfer(
         txHash: log.transactionHash,
         logIndex: log.index,
         amount: parsed.amount,
+        fromAddress: parsed.from,
       });
       continue;
     }
@@ -91,6 +101,7 @@ export async function verifyQualifyingTransfer(
         txHash: log.transactionHash,
         logIndex: log.index,
         amount: parsed.amount,
+        fromAddress: parsed.from,
       });
       continue;
     }
@@ -100,6 +111,7 @@ export async function verifyQualifyingTransfer(
         txHash: log.transactionHash,
         logIndex: log.index,
         amount: parsed.amount,
+        fromAddress: parsed.from,
       });
       continue;
     }
@@ -115,16 +127,23 @@ export async function verifyQualifyingTransfer(
         txHash: log.transactionHash,
         logIndex: log.index,
         amount: parsed.amount,
+        fromAddress: parsed.from,
       });
       continue;
     }
-    const block = await withTimeout(provider.getBlock(receipt.blockHash), 5_000, "getBlock");
-    if (!block || block.hash !== receipt.blockHash) {
+    // Verify the receipt's block hash is the canonical block at receipt.blockNumber.
+    const canonicalBlock = await withTimeout(
+      provider.getBlock(Number(receipt.blockNumber)),
+      5_000,
+      "getBlock",
+    );
+    if (!canonicalBlock || canonicalBlock.hash !== receipt.blockHash) {
       mismatches.push({
         code: "non_canonical_block",
         txHash: log.transactionHash,
         logIndex: log.index,
         amount: parsed.amount,
+        fromAddress: parsed.from,
       });
       continue;
     }

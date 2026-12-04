@@ -65,10 +65,19 @@ revalidated in background workers before execution. The agent exposes only 8 all
 diagnostic tools (`get_service_health`, `get_queue_metrics`, `get_payment_metrics`,
 `get_recent_errors`, `get_database_health`, `get_provider_status`, `get_deployment_info`, and
 `get_runbook`) with strict Zod input/output schemas, timeouts, byte caps, secret redaction,
-untrusted-data delimiters, duplicate-call loop protection, owner-safe distributed Redis concurrency
-limits (fail-closed on Redis outage), and closed operational claim grounding. It has zero shell,
-arbitrary SQL, Docker socket, filesystem, external HTTP, payment mutation, or queue-modification
-capabilities. See [operations-agent.md](operations-agent.md).
+untrusted-data delimiters, bounded concurrent batch execution, duplicate-call loop protection,
+owner-safe distributed Redis concurrency limits (fail-closed on Redis outage), explicit refusal of
+prohibited mutation/SQL/infrastructure/secret/escalation requests, and closed operational claim
+grounding with server-rendered authoritative executive summaries and sanitized validation
+diagnostics. Backend authorization, read-only tool allowlists, strict schema validation, and
+parameterized read-only queries remain the primary security boundary rather than prompt instructions
+or request classification. It has zero shell, arbitrary SQL, Docker socket, filesystem, external
+HTTP, payment mutation, or queue-modification capabilities. In local Docker Desktop development,
+`worker` attaches to `[edge, internal]` with zero published host ports so it can reach loopback
+`host.docker.internal:11434` for native macOS Metal GPU Ollama inference while `postgres`, `redis`,
+and `anvil` remain on `internal: true` only; production deployments should keep workers on a
+deny-by-default private subnet using a dedicated internal inference network or allowlisted egress
+policy rather than general bridge egress. See [operations-agent.md](operations-agent.md).
 
 Production API and web images (`apps/api/Dockerfile`, `apps/web/Dockerfile`) base on
 `node:24.22.3-alpine3.24` and run `apk upgrade --no-cache` during image builds to pull post-release

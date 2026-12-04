@@ -7,8 +7,10 @@ import { createDatabase } from "./db/client.js";
 import { createLogger } from "./logger.js";
 import { configureAuthRoutes } from "./modules/auth/routes.js";
 import { sessionCookieName, sessionCookieOptions } from "./modules/auth/cookies.js";
-import { LoginRateLimiter } from "./modules/auth/rate-limit.js";
+import { LoginRateLimiter, PasswordChangeRateLimiter } from "./modules/auth/rate-limit.js";
 import { BoundedRedisSessionStore } from "./modules/auth/session-store.js";
+import { DrizzleCustomerRepository } from "./modules/customers/repository.js";
+import { configureCustomerRoutes } from "./modules/customers/routes.js";
 import { configureMerchantRoutes } from "./modules/merchants/routes.js";
 import { DrizzleMerchantRepository } from "./modules/merchants/repository.js";
 import { CheckoutRateLimiter } from "./modules/payment-links/rate-limit.js";
@@ -19,7 +21,14 @@ import {
   createNodeRedisKeyValueStore,
   SimulatorCoordinationStore,
 } from "./modules/payment-providers/simulator/coordination.js";
-import { ANVIL_DEV_PRIVATE_KEY } from "./modules/payment-providers/crypto/constants.js";
+import {
+  ANVIL_DEV_PRIVATE_KEY,
+  LOCAL_CRYPTO_CHAIN_ID,
+  LOCAL_CRYPTO_NETWORK_NAME,
+  LOCAL_CRYPTO_TOKEN_DECIMALS,
+  LOCAL_CRYPTO_TOKEN_NAME,
+  LOCAL_CRYPTO_TOKEN_SYMBOL,
+} from "./modules/payment-providers/crypto/constants.js";
 import { CryptoPaymentProvider } from "./modules/payment-providers/crypto/provider.js";
 import { configureCryptoRoutes } from "./modules/payment-providers/crypto/routes.js";
 import { CryptoDemoSubmitter } from "./modules/payment-providers/crypto/submit.js";
@@ -27,7 +36,12 @@ import { normalizeAddress, type CryptoRpcConfig } from "./modules/payment-provid
 import { LocalPaymentSimulator } from "./modules/payment-providers/simulator/provider.js";
 import { StripeCheckoutProvider } from "./modules/payment-providers/stripe/provider.js";
 import { configureStripeWebhookRoute } from "./modules/payment-providers/stripe/webhook-route.js";
-import type { CheckoutProvider } from "./modules/payment-providers/types.js";
+import { ProviderReconciliationService } from "./modules/payment-providers/reconciliation-service.js";
+import {
+  ProviderRegistry,
+  type RegisteredProviderEntry,
+} from "./modules/payment-providers/registry.js";
+import type { CheckoutProvider, PaymentProviderId } from "./modules/payment-providers/types.js";
 import { ProviderWebhookService } from "./modules/payment-providers/webhook-service.js";
 import { DrizzlePaymentRepository } from "./modules/payments/repository.js";
 import { configurePaymentRoutes } from "./modules/payments/routes.js";
@@ -75,6 +89,103 @@ export function cryptoRpcConfigFromEnv(config: AppConfig): CryptoRpcConfig {
   };
 }
 
+function isAllowedCryptoRpcHost(urlValue: string): boolean {
+  try {
+    const host = new URL(urlValue).hostname;
+    return (
+      host === "anvil" || host === "localhost" || host === "127.0.0.1" || host.endsWith(".internal")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createProviderRegistry(
+  config: AppConfig,
+  database: ReturnType<typeof createDatabase>["db"],
+  coordination?: SimulatorCoordinationStore,
+): {
+  registry: ProviderRegistry;
+  defaultProvider: CheckoutProvider;
+  simulator: LocalPaymentSimulator;
+  crypto?: CryptoPaymentProvider;
+  stripe?: StripeCheckoutProvider;
+} {
+  const entries: RegisteredProviderEntry[] = [];
+  const unavailableReasons: Partial<Record<PaymentProviderId, string>> = {};
+
+  // Local simulator depends only on PostgreSQL and local webhook signing secret, so it is
+  // always registered for historical reconciliation regardless of default PAYMENT_PROVIDER.
+  const simulator = new LocalPaymentSimulator(database, {
+    publicAppUrl: config.PUBLIC_APP_URL!,
+    webhookSecret: simulatorWebhookSecret(config),
+    webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+    coordination,
+  });
+  entries.push({ provider: simulator });
+
+  let stripe: StripeCheckoutProvider | undefined;
+  if (
+    config.STRIPE_SECRET_KEY?.startsWith("sk_test_") &&
+    config.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")
+  ) {
+    stripe = new StripeCheckoutProvider({
+      secretKey: config.STRIPE_SECRET_KEY,
+      webhookSecret: config.STRIPE_WEBHOOK_SECRET,
+      publicAppUrl: config.PUBLIC_APP_URL!,
+      timeoutMs: config.STRIPE_REQUEST_TIMEOUT_MS,
+      maxNetworkRetries: config.STRIPE_NETWORK_RETRIES,
+      webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+      accountId: config.STRIPE_ACCOUNT_ID,
+    });
+    entries.push({ provider: stripe, accountScope: config.STRIPE_ACCOUNT_ID ?? null });
+  } else {
+    unavailableReasons.stripe_test = "stripe_credentials_unconfigured";
+  }
+
+  let crypto: CryptoPaymentProvider | undefined;
+  if (
+    config.CRYPTO_RPC_URL &&
+    config.CRYPTO_TOKEN_ADDRESS &&
+    config.CRYPTO_CHAIN_INSTANCE_ID &&
+    config.CRYPTO_CHAIN_ID === 31337n &&
+    isAllowedCryptoRpcHost(config.CRYPTO_RPC_URL)
+  ) {
+    const cryptoConfig = cryptoRpcConfigFromEnv(config);
+    crypto = new CryptoPaymentProvider(database, cryptoConfig, config.PUBLIC_APP_URL!);
+    entries.push({ provider: crypto, accountScope: cryptoConfig.chainInstanceId });
+  } else if (!config.CRYPTO_RPC_URL) {
+    unavailableReasons.local_crypto = "crypto_rpc_unconfigured";
+  } else if (!config.CRYPTO_CHAIN_INSTANCE_ID) {
+    unavailableReasons.local_crypto = "crypto_chain_identity_unconfigured";
+  } else if (!config.CRYPTO_TOKEN_ADDRESS) {
+    unavailableReasons.local_crypto = "crypto_token_unconfigured";
+  } else {
+    unavailableReasons.local_crypto = "crypto_configuration_invalid";
+  }
+
+  const defaultProviderId: PaymentProviderId =
+    config.PAYMENT_PROVIDER === "stripe"
+      ? "stripe_test"
+      : config.PAYMENT_PROVIDER === "crypto"
+        ? "local_crypto"
+        : "local_simulator";
+
+  const registry = new ProviderRegistry({
+    defaultProviderId,
+    providers: entries,
+    unavailableReasons,
+  });
+
+  return {
+    registry,
+    defaultProvider: registry.getDefaultCheckoutProvider(),
+    simulator,
+    crypto,
+    stripe,
+  };
+}
+
 export function createCheckoutProvider(
   config: AppConfig,
   database: ReturnType<typeof createDatabase>["db"],
@@ -84,31 +195,16 @@ export function createCheckoutProvider(
   simulator?: LocalPaymentSimulator;
   crypto?: CryptoPaymentProvider;
 } {
-  if (config.PAYMENT_PROVIDER === "stripe") {
-    return {
-      provider: new StripeCheckoutProvider({
-        secretKey: config.STRIPE_SECRET_KEY!,
-        webhookSecret: config.STRIPE_WEBHOOK_SECRET!,
-        publicAppUrl: config.PUBLIC_APP_URL!,
-        timeoutMs: config.STRIPE_REQUEST_TIMEOUT_MS,
-        maxNetworkRetries: config.STRIPE_NETWORK_RETRIES,
-        webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
-        accountId: config.STRIPE_ACCOUNT_ID,
-      }),
-    };
-  }
-  if (config.PAYMENT_PROVIDER === "crypto") {
-    const cryptoConfig = cryptoRpcConfigFromEnv(config);
-    const crypto = new CryptoPaymentProvider(database, cryptoConfig, config.PUBLIC_APP_URL!);
-    return { provider: crypto, crypto };
-  }
-  const simulator = new LocalPaymentSimulator(database, {
-    publicAppUrl: config.PUBLIC_APP_URL!,
-    webhookSecret: simulatorWebhookSecret(config),
-    webhookToleranceSeconds: config.STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+  const { defaultProvider, simulator, crypto } = createProviderRegistry(
+    config,
+    database,
     coordination,
-  });
-  return { provider: simulator, simulator };
+  );
+  return {
+    provider: defaultProvider,
+    ...(defaultProvider.id === "local_simulator" ? { simulator } : {}),
+    ...(defaultProvider.id === "local_crypto" && crypto ? { crypto } : {}),
+  };
 }
 
 export function createSimulatorCoordination(
@@ -135,14 +231,22 @@ export function createProductionRuntime(config: AppConfig) {
   const authRepository = new DrizzleAuthRepository(database.db);
   const merchantRepository = new DrizzleMerchantRepository(database.db);
   const paymentRepository = new DrizzlePaymentRepository(database.db);
+  const customerRepository = new DrizzleCustomerRepository(database.db);
   const simulatorCoordination = createSimulatorCoordination(redis.client);
   const {
-    provider: checkoutProvider,
+    registry: providerRegistry,
+    defaultProvider: checkoutProvider,
     simulator,
     crypto,
-  } = createCheckoutProvider(config, database.db, simulatorCoordination);
+    stripe,
+  } = createProviderRegistry(config, database.db, simulatorCoordination);
   const paymentLinkRepository = new DrizzlePaymentLinkRepository(database.db, checkoutProvider);
-  const webhookService = new ProviderWebhookService(database.db, checkoutProvider);
+  const webhookService = new ProviderWebhookService(database.db, providerRegistry);
+  const reconciliationService = new ProviderReconciliationService(
+    database.db,
+    providerRegistry,
+    webhookService,
+  );
   const sessionStore = new BoundedRedisSessionStore(
     redis.client,
     "flowledger:session:",
@@ -155,6 +259,13 @@ export function createProductionRuntime(config: AppConfig) {
     config.SESSION_SECRET,
     config.LOGIN_RATE_LIMIT_WINDOW_MS,
     config.LOGIN_RATE_LIMIT_MAX,
+    config.REDIS_OPERATION_TIMEOUT_MS,
+  );
+  const passwordChangeRateLimiter = new PasswordChangeRateLimiter(
+    redis.client,
+    config.SESSION_SECRET,
+    config.LOGIN_RATE_LIMIT_WINDOW_MS,
+    Math.min(config.LOGIN_RATE_LIMIT_MAX, 5),
     config.REDIS_OPERATION_TIMEOUT_MS,
   );
   const allowedOrigins = new Set(config.CORS_ORIGINS);
@@ -269,14 +380,17 @@ export function createProductionRuntime(config: AppConfig) {
     trustProxy: config.TRUST_PROXY,
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
     configureRawRoutes: (router) => {
-      if (checkoutProvider.id === "stripe_test") {
-        configureStripeWebhookRoute(router, checkoutProvider, webhookService);
-        return;
+      if (stripe) {
+        configureStripeWebhookRoute(router, stripe, {
+          process: (event) => webhookService.processForProvider("stripe_test", event),
+        });
       }
-      if (simulator) {
+      if (checkoutProvider.id === "local_simulator") {
         configureSimulatorRoutes(router, {
           simulator,
-          webhookService,
+          webhookService: {
+            process: (event) => webhookService.processForProvider("local_simulator", event),
+          },
           database: database.db,
           rateLimiter: checkoutRateLimiter,
           allowedOrigins,
@@ -298,17 +412,47 @@ export function createProductionRuntime(config: AppConfig) {
       configureAuthRoutes(router, {
         repository: authRepository,
         rateLimiter,
+        passwordChangeRateLimiter,
+        revokeUserSessions: (userId) => sessionStore.revokeUserSessions(userId),
         csrf,
         allowedOrigins,
         secureCookies: config.NODE_ENV === "production",
       });
-      configureMerchantRoutes(router, merchantRepository);
-      configurePaymentRoutes(router, paymentRepository);
+      configureMerchantRoutes(router, merchantRepository, {
+        csrf,
+        allowedOrigins,
+        paymentConfig: {
+          providerRegistry,
+          cryptoRequiredConfirmations: config.CRYPTO_REQUIRED_CONFIRMATIONS,
+          cryptoDemoFundingEnabled: config.CRYPTO_DEMO_FUNDING_ENABLED,
+        },
+      });
+      configurePaymentRoutes(router, paymentRepository, () => new Date(), {
+        sandbox: true,
+        networkName: LOCAL_CRYPTO_NETWORK_NAME,
+        chainId: LOCAL_CRYPTO_CHAIN_ID.toString(),
+        tokenSymbol: LOCAL_CRYPTO_TOKEN_SYMBOL,
+        tokenName: LOCAL_CRYPTO_TOKEN_NAME,
+        tokenDecimals: LOCAL_CRYPTO_TOKEN_DECIMALS,
+        configured: Boolean(crypto),
+        activeCheckoutProvider: checkoutProvider.id === "local_crypto",
+        requiredConfirmations: config.CRYPTO_REQUIRED_CONFIRMATIONS,
+        demoFundingEnabled: config.CRYPTO_DEMO_FUNDING_ENABLED,
+        activeChainInstanceId: crypto ? (config.CRYPTO_CHAIN_INSTANCE_ID ?? null) : null,
+        tokenAddress:
+          crypto && config.CRYPTO_TOKEN_ADDRESS
+            ? normalizeAddress(config.CRYPTO_TOKEN_ADDRESS)
+            : null,
+        disclosure:
+          "FlowLedger Test USD (mUSDC) is a fictional local ERC-20 with no monetary value and no affiliation with Circle or official USDC.",
+      });
+      configureCustomerRoutes(router, customerRepository);
       configurePaymentLinkRoutes(router, {
         repository: paymentLinkRepository,
         rateLimiter: checkoutRateLimiter,
         csrf,
         allowedOrigins,
+        reconciliation: reconciliationService,
       });
       configureInsightsRoutes(router, {
         service: insightsService,
@@ -327,7 +471,7 @@ export function createProductionRuntime(config: AppConfig) {
       if (crypto) {
         configureCryptoRoutes(router, {
           database: database.db,
-          provider: crypto,
+          reconciliation: reconciliationService,
           submitter: new CryptoDemoSubmitter(database.db, cryptoRpcConfigFromEnv(config)),
           config: cryptoRpcConfigFromEnv(config),
           checkoutRateLimiter,

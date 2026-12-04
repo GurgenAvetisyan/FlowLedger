@@ -140,4 +140,32 @@ export class DrizzleAuthRepository implements AuthRepository {
       .limit(1);
     return Boolean(row);
   }
+
+  async updateUserProfile(
+    userId: string,
+    input: { firstName: string; lastName: string },
+  ): Promise<UserRecord | undefined> {
+    const [updated] = await this.database
+      .update(users)
+      .set({
+        firstName: input.firstName,
+        lastName: input.lastName,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(users.id, userId), eq(users.status, "active")))
+      .returning();
+    return updated ? mapUser(updated) : undefined;
+  }
+
+  async updateUserPassword(userId: string, passwordHash: string): Promise<boolean> {
+    const [updated] = await this.database
+      .update(users)
+      .set({
+        passwordHash,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(users.id, userId), eq(users.status, "active")))
+      .returning({ id: users.id });
+    return Boolean(updated);
+  }
 }

@@ -22,6 +22,10 @@ import {
   createInvestigationRequestSchema,
   evidenceIdSchema,
   operationsToolNameSchema,
+  changePasswordRequestSchema,
+  cryptoPaymentItemSchema,
+  customerSummarySchema,
+  settingsPaymentConfigSchema,
 } from "./index.js";
 
 describe("shared operational schemas", () => {
@@ -357,5 +361,106 @@ describe("shared financial insights schemas", () => {
     expect(operationsToolNameSchema.safeParse("execute_shell").success).toBe(false);
     expect(evidenceIdSchema.safeParse("ev_get_queue_metrics_1").success).toBe(true);
     expect(evidenceIdSchema.safeParse("fabricated_id").success).toBe(false);
+  });
+
+  it("enforces strict Crypto, Customer, and Settings transport contracts", () => {
+    const baseItem = {
+      id: "11111111-1111-4111-8111-111111111111",
+      merchantId: "22222222-2222-4222-8222-222222222222",
+      reference: "pay_seed_12345678",
+      amountMinor: "4500",
+      currency: "USD",
+      status: "processing",
+      provider: "sandbox",
+      isBlockchainBacked: false,
+      customerName: null,
+      customerEmail: null,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      succeededAt: null,
+      providerSessionStatus: null,
+      investigationRequired: false,
+      crypto: null,
+    };
+    expect(cryptoPaymentItemSchema.parse(baseItem)).toEqual(baseItem);
+    // Reject fabricated blockchain evidence on seeded sandbox payment
+    expect(
+      cryptoPaymentItemSchema.safeParse({
+        ...baseItem,
+        crypto: {
+          networkName: "FlowLedger Local Anvil",
+          chainId: "31337",
+          chainInstanceId: "flchain_test12345",
+          tokenSymbol: "mUSDC",
+          tokenAddress: `0x${"1".repeat(40)}`,
+          receivingAddress: `0x${"2".repeat(40)}`,
+          amountTokenAtomic: "45000000",
+          amountTokenDisplay: "45.00",
+          txHash: null,
+          confirmationsObserved: 0,
+          requiredConfirmations: 3,
+          confirmationState: null,
+          observedAt: null,
+          confirmedAt: null,
+          diagnosticCode: null,
+          evidenceCount: 0,
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      customerSummarySchema.parse({
+        email: "buyer@example.com",
+        name: "Buyer",
+        confirmedVolumeMinor: "12500",
+        currency: "USD",
+        confirmedPaymentCount: 2,
+        totalPaymentCount: 3,
+        lastPaymentAt: "2026-12-02T10:00:00.000Z",
+        firstPaymentAt: "2026-12-01T10:00:00.000Z",
+      }).confirmedVolumeMinor,
+    ).toBe("12500");
+
+    expect(
+      settingsPaymentConfigSchema.safeParse({
+        sandboxMode: true,
+        activeCheckoutProvider: "local_simulator",
+        providers: [],
+        crypto: {
+          networkName: "FlowLedger Local Anvil",
+          chainId: "31337",
+          tokenSymbol: "mUSDC",
+          tokenName: "FlowLedger Test USD",
+          tokenDecimals: 6,
+          configured: false,
+          requiredConfirmations: 3,
+          demoFundingEnabled: false,
+          disclosure: "Fictional local token.",
+        },
+        stripeSecretKey: "sk_test_should_never_be_allowed",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      changePasswordRequestSchema.safeParse({
+        currentPassword: "old-password-1234",
+        newPassword: "old-password-1234",
+      }).success,
+    ).toBe(false);
+    expect(
+      changePasswordRequestSchema.safeParse({
+        currentPassword: "old-password-1234",
+        newPassword: "short",
+      }).success,
+    ).toBe(false);
+    expect(
+      changePasswordRequestSchema.parse({
+        currentPassword: "old-password-1234",
+        newPassword: "new-password-5678",
+      }),
+    ).toEqual({
+      currentPassword: "old-password-1234",
+      newPassword: "new-password-5678",
+    });
   });
 });

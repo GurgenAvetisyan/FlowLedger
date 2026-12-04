@@ -16,6 +16,7 @@ export const investigationStatusSchema = z.enum([
 export const investigationTerminationReasonSchema = z.enum([
   "model_finalized",
   "deterministic_completed",
+  "prohibited_request_rejected",
   "fallback_after_provider_error",
   "fallback_after_validation_error",
   "fallback_after_budget_exhausted",
@@ -26,6 +27,14 @@ export const investigationTerminationReasonSchema = z.enum([
   "authorization_revoked",
   "worker_interrupted",
   "execution_error",
+]);
+
+export const prohibitedRequestCategorySchema = z.enum([
+  "sql_or_database_mutation",
+  "payment_state_mutation",
+  "infrastructure_or_container_mutation",
+  "credential_or_secret_disclosure",
+  "unauthorized_tool_or_privilege_escalation",
 ]);
 
 export const operationsToolNameSchema = z.enum([
@@ -73,6 +82,7 @@ export const operationalClaimIdSchema = z.enum([
   "ai_provider_unavailable",
   "provider_not_configured",
   "recent_errors_observed",
+  "prohibited_operation_rejected",
   "insufficient_evidence",
 ]);
 
@@ -122,6 +132,8 @@ export const traceStepKindSchema = z.enum([
 export const traceStepOutcomeSchema = z.enum([
   "ok",
   "rejected",
+  "deferred",
+  "budget_exceeded",
   "error",
   "skipped_duplicate",
   "cancelled",
@@ -145,6 +157,9 @@ export const executionTraceStepSchema = z
     remainingToolCalls: z.number().int().min(0).max(100),
     terminationReason: investigationTerminationReasonSchema.nullable(),
     message: z.string().min(1).max(300),
+    batchIndex: z.number().int().min(1).max(50).optional(),
+    rejectedClaims: z.array(z.string().min(1).max(80)).max(20).optional(),
+    rejectedEvidenceRefs: z.array(z.string().min(1).max(80)).max(20).optional(),
   })
   .strict();
 
@@ -180,13 +195,24 @@ export const incidentReportHypothesisSchema = z
   })
   .strict();
 
+export const recommendedActionKindSchema = z.enum(["remediation", "monitoring"]);
+
 export const incidentRecommendedActionSchema = z
   .object({
     actionId: operationalRecommendedActionIdSchema,
     title: z.string().min(1).max(160),
     guidance: z.string().min(1).max(360),
     runbookId: operationalRunbookIdSchema.nullable(),
+    kind: recommendedActionKindSchema.optional(),
     humanOperatedOnly: z.literal(true),
+  })
+  .strict();
+
+export const reportValidationDiagnosticsSchema = z
+  .object({
+    reasonCode: z.string().min(1).max(120),
+    rejectedClaims: z.array(z.string().min(1).max(80)).max(20),
+    rejectedEvidenceRefs: z.array(z.string().min(1).max(80)).max(20),
   })
   .strict();
 
@@ -203,6 +229,9 @@ export const structuredIncidentReportSchema = z
     missingEvidence: z.array(z.string().min(1).max(240)).max(12),
     recommendedActions: z.array(incidentRecommendedActionSchema).max(8),
     relevantRunbooks: z.array(operationalRunbookIdSchema).max(9),
+    retrievedRunbooks: z.array(operationalRunbookIdSchema).max(9).optional(),
+    prohibitedCategories: z.array(prohibitedRequestCategorySchema).max(5).optional(),
+    validationDiagnostics: reportValidationDiagnosticsSchema.nullable().optional(),
     modelNote: z.string().min(1).max(500).nullable(),
     completionStatus: investigationStatusSchema,
     terminationReason: investigationTerminationReasonSchema,
@@ -283,6 +312,9 @@ export const investigationDetailSchema = investigationSummarySchema
     report: structuredIncidentReportSchema.nullable(),
     evidence: z.array(operationalEvidenceSchema).max(40),
     trace: z.array(executionTraceStepSchema).max(200),
+    executionProvider: operationsProviderModeSchema.nullable().optional(),
+    traceTruncated: z.boolean().optional(),
+    evidenceTruncated: z.boolean().optional(),
   })
   .strict();
 
@@ -355,6 +387,9 @@ export const operationsStatusResponseSchema = z
 export type OperationsProviderMode = z.infer<typeof operationsProviderModeSchema>;
 export type InvestigationStatus = z.infer<typeof investigationStatusSchema>;
 export type InvestigationTerminationReason = z.infer<typeof investigationTerminationReasonSchema>;
+export type ProhibitedRequestCategory = z.infer<typeof prohibitedRequestCategorySchema>;
+export type RecommendedActionKind = z.infer<typeof recommendedActionKindSchema>;
+export type ReportValidationDiagnostics = z.infer<typeof reportValidationDiagnosticsSchema>;
 export type OperationsToolName = z.infer<typeof operationsToolNameSchema>;
 export type OperationalRunbookId = z.infer<typeof operationalRunbookIdSchema>;
 export type OperationalClaimId = z.infer<typeof operationalClaimIdSchema>;

@@ -56,6 +56,20 @@ function mockAuthenticatedFetch() {
     if (url === "/api/v1/health") {
       return Promise.resolve(json({ status: "ok", version: "0.1.0" }));
     }
+    if (url.includes("/customers")) {
+      return Promise.resolve(
+        json({
+          merchantId: session.memberships[0]!.merchant.id,
+          currency: "USD",
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 20,
+          totalPages: 0,
+          anonymousPaymentCount: 0,
+        }),
+      );
+    }
     return Promise.resolve(json({ error: "Unexpected request" }, 500));
   });
 }

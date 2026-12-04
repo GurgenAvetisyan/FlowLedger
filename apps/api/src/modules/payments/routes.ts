@@ -1,15 +1,26 @@
 import {
+  cryptoNetworkInfoSchema,
+  cryptoOverviewQuerySchema,
+  cryptoOverviewResponseSchema,
   dashboardMetricsSchema,
   dashboardQuerySchema,
   paymentDetailsSchema,
   paymentEventSchema,
   paymentListQuerySchema,
   paymentListResponseSchema,
+  type CryptoNetworkInfo,
 } from "@flowledger/shared";
 import type { Request, Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../../middleware/errors.js";
 import { asyncRoute, requireAuthentication } from "../auth/routes.js";
+import {
+  LOCAL_CRYPTO_CHAIN_ID,
+  LOCAL_CRYPTO_NETWORK_NAME,
+  LOCAL_CRYPTO_TOKEN_DECIMALS,
+  LOCAL_CRYPTO_TOKEN_NAME,
+  LOCAL_CRYPTO_TOKEN_SYMBOL,
+} from "../payment-providers/crypto/constants.js";
 import type {
   DateInterval,
   PaymentListRequest,
@@ -63,10 +74,28 @@ function requireValue<T>(result: PaymentResult<T>, missingMessage = "Merchant no
   return result.value;
 }
 
+const DEFAULT_CRYPTO_NETWORK_INFO: CryptoNetworkInfo = cryptoNetworkInfoSchema.parse({
+  sandbox: true,
+  networkName: LOCAL_CRYPTO_NETWORK_NAME,
+  chainId: LOCAL_CRYPTO_CHAIN_ID.toString(),
+  tokenSymbol: LOCAL_CRYPTO_TOKEN_SYMBOL,
+  tokenName: LOCAL_CRYPTO_TOKEN_NAME,
+  tokenDecimals: LOCAL_CRYPTO_TOKEN_DECIMALS,
+  configured: false,
+  activeCheckoutProvider: false,
+  requiredConfirmations: 3,
+  demoFundingEnabled: false,
+  activeChainInstanceId: null,
+  tokenAddress: null,
+  disclosure:
+    "FlowLedger Test USD (mUSDC) is a fictional local ERC-20 with no monetary value and no affiliation with Circle or official USDC.",
+});
+
 export function configurePaymentRoutes(
   router: Router,
   repository: PaymentRepository,
   now: () => Date = () => new Date(),
+  cryptoNetwork: CryptoNetworkInfo = DEFAULT_CRYPTO_NETWORK_INFO,
 ): void {
   router.get(
     "/api/v1/merchants/:merchantId/dashboard",
@@ -125,6 +154,24 @@ export function configurePaymentRoutes(
       response
         .set("Cache-Control", "private, no-store")
         .json(z.array(paymentEventSchema).parse(value));
+    }),
+  );
+
+  router.get(
+    "/api/v1/merchants/:merchantId/crypto/overview",
+    requireAuthentication,
+    asyncRoute(async (request, response) => {
+      if (!repository.cryptoOverview) {
+        throw new HttpError(503, "Crypto overview unavailable");
+      }
+      const merchantId = idSchema.parse(request.params.merchantId);
+      const query = cryptoOverviewQuerySchema.parse(request.query);
+      const value = requireValue(
+        await repository.cryptoOverview(userId(request), merchantId, query, cryptoNetwork),
+      );
+      response
+        .set("Cache-Control", "private, no-store")
+        .json(cryptoOverviewResponseSchema.parse(value));
     }),
   );
 }

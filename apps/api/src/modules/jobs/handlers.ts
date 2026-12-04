@@ -10,10 +10,12 @@ import {
 } from "../../db/schema.js";
 import { logSanitizedError } from "../../logger.js";
 import type { ProviderReconciliationService } from "../payment-providers/reconciliation-service.js";
+import { classifyProviderError } from "../payment-providers/types.js";
 import { DEFAULT_JOB_BATCH_SIZE, JOB_NAMES } from "./constants.js";
 import type { JobDiscoveryService } from "./discovery.js";
 import { PermanentJobError } from "./errors.js";
 import { parseJobPayload } from "./payloads.js";
+import { ReconciliationRetryTracker } from "./retry-tracker.js";
 
 type Db = Database["db"];
 
@@ -23,10 +25,23 @@ export interface JobHandlerDependencies {
   reconciliation: ProviderReconciliationService;
   logger: Logger;
   defaultBatchSize: number;
+  retryTracker?: ReconciliationRetryTracker;
+  /**
+   * When true (default), exhausting transient retry bounds escalates
+   * `payment_provider_sessions.status` to `reconciliation_required` (never
+   * mutating `payments.status`). Can be disabled in guarded legacy rollout mode.
+   */
+  escalateExhaustedRetries?: boolean;
 }
 
 export class PaymentJobHandlers {
-  constructor(private readonly deps: JobHandlerDependencies) {}
+  readonly retryTracker: ReconciliationRetryTracker;
+  private readonly escalateExhaustedRetries: boolean;
+
+  constructor(private readonly deps: JobHandlerDependencies) {
+    this.retryTracker = deps.retryTracker ?? new ReconciliationRetryTracker();
+    this.escalateExhaustedRetries = deps.escalateExhaustedRetries ?? true;
+  }
 
   async process(job: Job): Promise<Record<string, unknown>> {
     const startedAt = Date.now();
@@ -91,23 +106,163 @@ export class PaymentJobHandlers {
   }
 
   private async reconcileOne(checkoutSessionId: string): Promise<Record<string, unknown>> {
-    const status = await this.deps.reconciliation.reconcile(checkoutSessionId);
-    return { checkoutSessionId, providerStatus: status };
+    const now = new Date();
+    const result = await this.deps.reconciliation.reconcileDetailed(checkoutSessionId, now);
+    if (result.outcome === "reconciled" || result.outcome === "skipped") {
+      this.retryTracker.recordSuccess(checkoutSessionId);
+      return {
+        checkoutSessionId,
+        provider: result.provider,
+        providerStatus: result.status,
+        outcome: result.outcome,
+      };
+    }
+    if (result.outcome === "provider_unconfigured") {
+      this.retryTracker.recordFailure(
+        checkoutSessionId,
+        result.provider,
+        "unconfigured",
+        result.diagnosticCode ?? "provider_unconfigured",
+        now,
+      );
+      return {
+        checkoutSessionId,
+        provider: result.provider,
+        providerStatus: result.status,
+        outcome: result.outcome,
+        diagnosticCode: result.diagnosticCode,
+      };
+    }
+    if (result.outcome === "permanent_incompatibility") {
+      this.retryTracker.recordFailure(
+        checkoutSessionId,
+        result.provider,
+        "permanent",
+        result.diagnosticCode ?? "provider_rejected",
+        now,
+      );
+      throw new PermanentJobError(
+        `Permanent provider incompatibility (${result.diagnosticCode ?? "provider_rejected"})`,
+      );
+    }
+    this.retryTracker.recordFailure(
+      checkoutSessionId,
+      result.provider,
+      "transient",
+      result.diagnosticCode ?? "provider_unavailable",
+      now,
+    );
+    throw result.error instanceof Error
+      ? result.error
+      : new Error("Transient provider reconciliation failure");
   }
 
   private async sweepReconcile(batchSize?: number): Promise<Record<string, unknown>> {
     const limit = batchSize ?? this.deps.defaultBatchSize ?? DEFAULT_JOB_BATCH_SIZE;
-    const ids = await this.deps.discovery.listRecoverableCheckoutSessionIds(limit);
+    const now = new Date();
+    const skippedSessionIds = this.retryTracker.getSkippedSessionIds(now);
+    const candidates = await this.deps.discovery.listRecoverableCheckoutSessions(limit, {
+      excludeSessionIds: skippedSessionIds,
+    });
+
     let processed = 0;
     const outcomes: string[] = [];
-    for (const checkoutSessionId of ids) {
+    const byProvider: Record<string, number> = {};
+
+    for (const candidate of candidates) {
+      const { checkoutSessionId } = candidate;
+      byProvider[candidate.provider] = (byProvider[candidate.provider] ?? 0) + 1;
       try {
-        const status = await this.deps.reconciliation.reconcile(checkoutSessionId);
-        outcomes.push(status);
+        const result = await this.deps.reconciliation.reconcileDetailed(checkoutSessionId, now);
+        if (result.outcome === "reconciled" || result.outcome === "skipped") {
+          this.retryTracker.recordSuccess(checkoutSessionId);
+          outcomes.push(result.status);
+        } else if (result.outcome === "provider_unconfigured") {
+          const tracked = this.retryTracker.recordFailure(
+            checkoutSessionId,
+            result.provider,
+            "unconfigured",
+            result.diagnosticCode ?? "provider_unconfigured",
+            now,
+          );
+          outcomes.push("provider_unconfigured");
+          this.deps.logger.warn(
+            {
+              checkoutSessionId,
+              provider: result.provider,
+              diagnosticCode: result.diagnosticCode,
+              nextRetryAt: tracked.nextRetryAt.toISOString(),
+            },
+            "Reconciliation deferred because original provider is unconfigured",
+          );
+        } else if (result.outcome === "permanent_incompatibility") {
+          const tracked = this.retryTracker.recordFailure(
+            checkoutSessionId,
+            result.provider,
+            "permanent",
+            result.diagnosticCode ?? "provider_rejected",
+            now,
+          );
+          outcomes.push("error");
+          logSanitizedError(
+            this.deps.logger,
+            "Sweep reconciliation hit permanent provider incompatibility",
+            result.error ?? new Error(result.diagnosticCode ?? "permanent_incompatibility"),
+            {
+              checkoutSessionId,
+              provider: result.provider,
+              diagnosticCode: result.diagnosticCode ?? "provider_rejected",
+              attempts: tracked.attempts,
+              quarantined: tracked.quarantined,
+            },
+          );
+        } else {
+          const tracked = this.retryTracker.recordFailure(
+            checkoutSessionId,
+            result.provider,
+            "transient",
+            result.diagnosticCode ?? "provider_unavailable",
+            now,
+          );
+          if (
+            this.escalateExhaustedRetries &&
+            tracked.escalatedToManualReview &&
+            candidate.paymentStatus !== "succeeded"
+          ) {
+            await this.deps.database
+              .update(paymentProviderSessions)
+              .set({ status: "reconciliation_required", lastAttemptAt: now, updatedAt: now })
+              .where(eq(paymentProviderSessions.checkoutSessionId, checkoutSessionId));
+          }
+          outcomes.push("error");
+          logSanitizedError(
+            this.deps.logger,
+            "Sweep reconciliation transient provider error",
+            result.error ?? new Error(result.diagnosticCode ?? "provider_unavailable"),
+            {
+              checkoutSessionId,
+              provider: result.provider,
+              diagnosticCode: result.diagnosticCode ?? "provider_unavailable",
+              attempts: tracked.attempts,
+              nextRetryAt: tracked.nextRetryAt.toISOString(),
+              quarantined: tracked.quarantined,
+            },
+          );
+        }
       } catch (error) {
+        const classified = classifyProviderError(error);
+        this.retryTracker.recordFailure(
+          checkoutSessionId,
+          candidate.provider,
+          classified.kind,
+          classified.code,
+          now,
+        );
         outcomes.push("error");
         logSanitizedError(this.deps.logger, "Sweep reconciliation item failed", error, {
           checkoutSessionId,
+          provider: candidate.provider,
+          diagnosticCode: classified.code,
         });
       } finally {
         // Rotate unresolved rows so permanently stuck operations cannot starve newer work.
@@ -118,7 +273,15 @@ export class PaymentJobHandlers {
         processed += 1;
       }
     }
-    return { processed, outcomes };
+
+    const diagnostics = this.retryTracker.getDiagnostics(now);
+    return {
+      processed,
+      outcomes,
+      byProvider,
+      skippedCoolingDown: skippedSessionIds.size,
+      quarantinedSessions: diagnostics.quarantinedSessions,
+    };
   }
 
   private async expireCheckouts(batchSize?: number): Promise<Record<string, unknown>> {
@@ -127,6 +290,7 @@ export class PaymentJobHandlers {
     const candidates = await this.deps.discovery.listExpiredCheckoutCandidates(limit, now);
     let checkoutMarkedExpired = 0;
     let reconciled = 0;
+    let reconcileErrors = 0;
     let paymentsLeftOpen = 0;
 
     for (const candidate of candidates) {
@@ -137,102 +301,144 @@ export class PaymentJobHandlers {
         candidate.providerStatus === "reconciliation_required" ||
         candidate.providerStatus === "created"
       ) {
-        await this.deps.reconciliation.reconcile(candidate.checkoutSessionId, now);
-        reconciled += 1;
+        try {
+          const result = await this.deps.reconciliation.reconcileDetailed(
+            candidate.checkoutSessionId,
+            now,
+          );
+          if (result.outcome === "reconciled" || result.outcome === "skipped") {
+            reconciled += 1;
+          } else {
+            reconcileErrors += 1;
+          }
+        } catch (error) {
+          reconcileErrors += 1;
+          logSanitizedError(
+            this.deps.logger,
+            "Checkout expiration reconciliation item failed",
+            error,
+            {
+              checkoutSessionId: candidate.checkoutSessionId,
+              provider: candidate.provider ?? "unknown",
+            },
+          );
+        }
       }
 
-      const [payment] = await this.deps.database
-        .select({
-          id: payments.id,
-          status: payments.status,
-        })
-        .from(payments)
-        .where(eq(payments.id, candidate.paymentId))
-        .limit(1);
-      if (!payment) continue;
-
-      const [providerOperation] = await this.deps.database
-        .select({
-          providerSessionId: paymentProviderSessions.providerSessionId,
-          status: paymentProviderSessions.status,
-        })
-        .from(paymentProviderSessions)
-        .where(eq(paymentProviderSessions.checkoutSessionId, candidate.checkoutSessionId))
-        .limit(1);
-
-      await this.deps.database
-        .update(checkoutSessions)
-        .set({ status: "expired", updatedAt: now })
-        .where(
-          and(
-            eq(checkoutSessions.id, candidate.checkoutSessionId),
-            eq(checkoutSessions.status, "pending"),
-          ),
-        );
-      checkoutMarkedExpired += 1;
-
-      // Local checkout access can expire while a payment remains open until the
-      // provider confirms a terminal unpaid outcome. Never invent a failure for
-      // Stripe solely because the local timestamp elapsed.
-      if (
-        payment.status === "succeeded" ||
-        payment.status === "failed" ||
-        payment.status === "expired"
-      ) {
-        continue;
-      }
-      const hasProviderSession =
-        providerOperation?.providerSessionId != null ||
-        providerOperation?.status === "creating" ||
-        providerOperation?.status === "indeterminate" ||
-        providerOperation?.status === "reconciliation_required" ||
-        providerOperation?.status === "created";
-      if (hasProviderSession) {
-        paymentsLeftOpen += 1;
-        continue;
-      }
-
-      await this.deps.database.transaction(async (transaction) => {
-        const [locked] = await transaction
-          .select({ id: payments.id, status: payments.status })
-          .from(payments)
-          .where(eq(payments.id, payment.id))
+      // Canonical lock order inside transaction:
+      // payment_provider_sessions -> checkout_sessions -> payments.
+      const outcome = await this.deps.database.transaction(async (transaction) => {
+        const [providerOperation] = await transaction
+          .select({
+            providerSessionId: paymentProviderSessions.providerSessionId,
+            status: paymentProviderSessions.status,
+          })
+          .from(paymentProviderSessions)
+          .where(eq(paymentProviderSessions.checkoutSessionId, candidate.checkoutSessionId))
           .for("update")
           .limit(1);
-        if (
-          !locked ||
-          locked.status === "succeeded" ||
-          locked.status === "failed" ||
-          locked.status === "expired"
-        ) {
-          return;
+
+        const [checkoutRow] = await transaction
+          .select({ id: checkoutSessions.id, status: checkoutSessions.status })
+          .from(checkoutSessions)
+          .where(eq(checkoutSessions.id, candidate.checkoutSessionId))
+          .for("update")
+          .limit(1);
+
+        const [payment] = await transaction
+          .select({ id: payments.id, status: payments.status })
+          .from(payments)
+          .where(eq(payments.id, candidate.paymentId))
+          .for("update")
+          .limit(1);
+
+        if (!checkoutRow || !payment) {
+          return { markedCheckoutExpired: false, leftOpen: false };
         }
-        if (locked.status !== "pending" && locked.status !== "processing") return;
+
+        let markedCheckoutExpired = false;
+        if (checkoutRow.status === "pending") {
+          await transaction
+            .update(checkoutSessions)
+            .set({ status: "expired", updatedAt: now })
+            .where(
+              and(
+                eq(checkoutSessions.id, candidate.checkoutSessionId),
+                eq(checkoutSessions.status, "pending"),
+              ),
+            );
+          markedCheckoutExpired = true;
+        }
+
+        // Local checkout access can expire while a payment remains open until the
+        // provider confirms a terminal unpaid outcome. Never invent a failure or
+        // expiration for a provider-backed payment solely because the local timestamp elapsed.
+        if (
+          payment.status === "succeeded" ||
+          payment.status === "failed" ||
+          payment.status === "expired"
+        ) {
+          return { markedCheckoutExpired, leftOpen: false };
+        }
+
+        const hasProviderSession =
+          providerOperation?.providerSessionId != null ||
+          providerOperation?.status === "creating" ||
+          providerOperation?.status === "indeterminate" ||
+          providerOperation?.status === "reconciliation_required" ||
+          providerOperation?.status === "created";
+        if (hasProviderSession) {
+          return { markedCheckoutExpired, leftOpen: true };
+        }
+
+        // Never blindly expire an in-flight processing payment without provider evidence.
+        if (payment.status !== "pending") {
+          return { markedCheckoutExpired, leftOpen: true };
+        }
+
         await transaction
           .update(payments)
           .set({ status: "expired", updatedAt: now, succeededAt: null })
-          .where(eq(payments.id, locked.id));
+          .where(eq(payments.id, payment.id));
         await transaction.insert(paymentEvents).values({
-          paymentId: locked.id,
-          previousStatus: locked.status,
+          paymentId: payment.id,
+          previousStatus: payment.status,
           newStatus: "expired",
           eventType: "status_changed",
           createdAt: now,
         });
+        return { markedCheckoutExpired, leftOpen: false };
       });
+
+      if (outcome.markedCheckoutExpired) checkoutMarkedExpired += 1;
+      if (outcome.leftOpen) paymentsLeftOpen += 1;
     }
 
-    return { candidates: candidates.length, checkoutMarkedExpired, reconciled, paymentsLeftOpen };
+    return {
+      candidates: candidates.length,
+      checkoutMarkedExpired,
+      reconciled,
+      reconcileErrors,
+      paymentsLeftOpen,
+    };
   }
 
   private async syncFees(batchSize?: number): Promise<Record<string, unknown>> {
     const limit = batchSize ?? this.deps.defaultBatchSize ?? DEFAULT_JOB_BATCH_SIZE;
     const ids = await this.deps.discovery.listPendingFeeCheckoutSessionIds(limit);
     let processed = 0;
+    let errors = 0;
     for (const checkoutSessionId of ids) {
-      await this.deps.reconciliation.reconcile(checkoutSessionId);
-      processed += 1;
+      try {
+        await this.deps.reconciliation.reconcileDetailed(checkoutSessionId);
+        processed += 1;
+      } catch (error) {
+        errors += 1;
+        logSanitizedError(this.deps.logger, "Fee sync reconciliation item failed", error, {
+          checkoutSessionId,
+        });
+      }
     }
-    return { processed };
+    return { processed, errors };
   }
 }

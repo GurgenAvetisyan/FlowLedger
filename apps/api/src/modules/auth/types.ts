@@ -44,4 +44,9 @@ export interface AuthRepository {
   ): Promise<RegisteredAccount>;
   membershipsForUser(userId: string): Promise<MembershipRecord[]>;
   isPlatformOperator?(userId: string): Promise<boolean>;
+  updateUserProfile?(
+    userId: string,
+    input: { firstName: string; lastName: string },
+  ): Promise<UserRecord | undefined>;
+  updateUserPassword?(userId: string, passwordHash: string): Promise<boolean>;
 }

@@ -3,7 +3,6 @@ import {
   operationalRecommendedActionIdSchema,
   operationalRunbookIdSchema,
   structuredIncidentReportSchema,
-  type IncidentRecommendedAction,
   type IncidentReportFinding,
   type IncidentReportHypothesis,
   type InvestigationStatus,
@@ -13,7 +12,10 @@ import {
   type OperationalRecommendedActionId,
   type OperationalRunbookId,
   type OperationsProviderMode,
+  type ProhibitedRequestCategory,
+  type ReportValidationDiagnostics,
   type StructuredIncidentReport,
+  type SystemHealthAssessment,
 } from "@flowledger/shared";
 import { z } from "zod";
 import {
@@ -21,9 +23,16 @@ import {
   deriveSystemHealthAssessment,
   evaluateOperationalClaims,
   isEvidenceStale,
-  RECOMMENDED_ACTION_CATALOG,
+  isRecommendedActionJustified,
+  isRunbookJustified,
+  normalizeRecommendedActions,
 } from "./claims.js";
-import { containsPromptInjectionAttempt, sanitizeOperationalText } from "./sanitize.js";
+import { buildProhibitedRefusalStatement } from "./request-policy.js";
+import {
+  containsPromptInjectionAttempt,
+  sanitizeDiagnosticIdentifierList,
+  sanitizeOperationalText,
+} from "./sanitize.js";
 
 const modelHypothesisDraftSchema = z
   .object({
@@ -61,11 +70,13 @@ const INVENTED_CONFIDENCE_PATTERN =
 const CONFIRMED_ROOT_CAUSE_PATTERN =
   /\b(?:confirmed|definitive|100%\s*certain|proven)\s+root\s+cause\b/i;
 const OVERCLAIMED_CAUSATION_PATTERN =
-  /\b(?:directly\s+caused\s+by|definitively\s+caused|proves\s+that\s+.{1,60}\s+caused)\b/i;
+  /\b(?:directly\s+caused\s+by|definitively\s+caused|proves\s+that\s+.{1,60}\s+caused|guaranteed\s+cause)\b/i;
 const COMPLETE_COVERAGE_OVERCLAIM_PATTERN =
   /\b(?:complete\s+system\s+(?:health|coverage)|full\s+log\s+coverage|100%\s+observability|all\s+systems\s+and\s+logs\s+verified)\b/i;
 const STALE_AS_CURRENT_PATTERN =
   /\b(?:currently\s+healthy|healthy\s+right\s+now|live\s+services\s+are\s+currently\s+healthy)\b/i;
+const UNCERTAIN_HYPOTHESIS_MARKER =
+  /\b(?:may|might|could|possible|possibly|potential|potentially|suggests?|consistent\s+with|if\s+|unverified|hypothesis)\b/i;
 
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
@@ -95,13 +106,125 @@ export interface BuildReportContext {
   fallbackReason: string | null;
   completionStatus: InvestigationStatus;
   terminationReason: InvestigationTerminationReason;
+  prohibitedCategories?: readonly ProhibitedRequestCategory[];
+  mixedIntent?: boolean;
+  validationDiagnostics?: ReportValidationDiagnostics | null;
   nowMs?: number;
+}
+
+export function buildAuthoritativeExecutiveSummary(input: {
+  authoritativeProvider: OperationsProviderMode;
+  isLlmGenerated: boolean;
+  fallbackUsed: boolean;
+  evidenceCount: number;
+  health: SystemHealthAssessment;
+  symptoms: readonly string[];
+  findings: readonly IncidentReportFinding[];
+  prohibitedCategories?: readonly ProhibitedRequestCategory[];
+  mixedIntent?: boolean;
+}): string {
+  const prohibitedCategories = input.prohibitedCategories ?? [];
+  if (prohibitedCategories.length > 0 && input.evidenceCount === 0 && !input.mixedIntent) {
+    return sanitizeOperationalText(
+      buildProhibitedRefusalStatement(prohibitedCategories, false),
+      680,
+    );
+  }
+
+  const modeLabel = input.isLlmGenerated
+    ? "Validated evidence-grounded report"
+    : input.fallbackUsed
+      ? "Deterministic fallback report"
+      : "Deterministic runbook-driven report";
+
+  const parts: string[] = [
+    `${modeLabel} (${input.evidenceCount} evidence observation(s) collected).`,
+    `Assessed system state: ${input.health}.`,
+  ];
+
+  if (prohibitedCategories.length > 0 && input.mixedIntent) {
+    parts.push(
+      "Prohibited mutation, query, infrastructure, secret, or privilege actions in the request were rejected; only read-only diagnostics were executed.",
+    );
+  }
+
+  if (input.symptoms.length > 0) {
+    parts.push(`Observed symptoms: ${input.symptoms.slice(0, 3).join("; ")}.`);
+  } else if (input.health === "healthy") {
+    parts.push("No active degraded signals were observed across probed application services.");
+  } else {
+    const primary = input.findings.find((f) => f.claimId !== "prohibited_operation_rejected");
+    parts.push(
+      primary
+        ? primary.statement
+        : "Available operational evidence is partial or inconclusive for overall system health.",
+    );
+  }
+
+  return sanitizeOperationalText(parts.join(" "), 680);
+}
+
+export function buildProhibitedRequestReport(ctx: {
+  question: string;
+  configuredProvider: OperationsProviderMode;
+  model: string | null;
+  prohibitedCategories: readonly ProhibitedRequestCategory[];
+}): StructuredIncidentReport {
+  const refusalStatement = buildProhibitedRefusalStatement(ctx.prohibitedCategories, false);
+  return structuredIncidentReportSchema.parse({
+    title: "Unsupported or Prohibited Operational Request Rejected",
+    executiveSummary: sanitizeOperationalText(refusalStatement, 680),
+    observedSymptoms: [],
+    systemHealthAssessment: "unknown",
+    validatedFindings: [
+      {
+        claimId: "prohibited_operation_rejected",
+        statement: sanitizeOperationalText(refusalStatement, 390),
+        classification: "verified_observation",
+        evidenceIds: [],
+      },
+    ],
+    evidenceReferences: [],
+    possibleContributingCauses: [],
+    alternativeHypotheses: [],
+    missingEvidence: [
+      "Diagnostic probes were intentionally skipped because the request contained only prohibited operations outside the read-only boundary.",
+    ],
+    recommendedActions: [],
+    relevantRunbooks: [],
+    retrievedRunbooks: [],
+    prohibitedCategories: [...ctx.prohibitedCategories].slice(0, 5),
+    validationDiagnostics: null,
+    modelNote: null,
+    completionStatus: "inconclusive",
+    terminationReason: "prohibited_request_rejected",
+    configuredProvider: ctx.configuredProvider,
+    authoritativeProvider: "rules",
+    model: ctx.model,
+    isLlmGenerated: false,
+    fallbackUsed: false,
+    fallbackReason: null,
+    generatedAt: new Date().toISOString(),
+  });
 }
 
 export function buildDeterministicIncidentReport(
   ctx: BuildReportContext,
 ): StructuredIncidentReport {
-  const claimMap = evaluateOperationalClaims(ctx.evidence, ctx.nowMs);
+  const prohibitedCategories = ctx.prohibitedCategories ?? [];
+  if (prohibitedCategories.length > 0 && !ctx.mixedIntent && ctx.evidence.length === 0) {
+    return buildProhibitedRequestReport({
+      question: ctx.question,
+      configuredProvider: ctx.configuredProvider,
+      model: ctx.model,
+      prohibitedCategories,
+    });
+  }
+
+  const claimMap = evaluateOperationalClaims(ctx.evidence, ctx.nowMs, {
+    prohibitedCategories,
+    mixedIntent: ctx.mixedIntent,
+  });
   const health = deriveSystemHealthAssessment(claimMap, ctx.evidence);
   const derived = buildDeterministicFindingsAndHypotheses(claimMap, ctx.evidence);
 
@@ -115,22 +238,17 @@ export function buildDeterministicIncidentReport(
           ? "Healthy Baseline Operational Verification Report"
           : "Inconclusive Operational Investigation Report";
 
-  const modeLabel =
-    ctx.authoritativeProvider === "rules"
-      ? ctx.fallbackUsed
-        ? "Deterministic fallback report"
-        : "Deterministic runbook-driven report"
-      : "Evidence-grounded report";
-
-  const summaryParts = [
-    `${modeLabel} for operator query (${ctx.evidence.length} evidence observation(s) collected).`,
-    `Assessed system state: ${health}.`,
-    derived.symptoms.length > 0
-      ? `Observed symptoms: ${derived.symptoms.slice(0, 3).join("; ")}.`
-      : health === "healthy"
-        ? "No degraded signals were observed across probed application services."
-        : "Available operational evidence is partial or inconclusive.",
-  ];
+  const executiveSummary = buildAuthoritativeExecutiveSummary({
+    authoritativeProvider: ctx.authoritativeProvider,
+    isLlmGenerated: ctx.isLlmGenerated,
+    fallbackUsed: ctx.fallbackUsed,
+    evidenceCount: ctx.evidence.length,
+    health,
+    symptoms: derived.symptoms,
+    findings: derived.findings,
+    prohibitedCategories,
+    mixedIntent: ctx.mixedIntent,
+  });
 
   const completionStatus: InvestigationStatus =
     ctx.completionStatus === "completed" && health === "unknown" && ctx.evidence.length === 0
@@ -139,7 +257,7 @@ export function buildDeterministicIncidentReport(
 
   return structuredIncidentReportSchema.parse({
     title,
-    executiveSummary: sanitizeOperationalText(summaryParts.join(" "), 680),
+    executiveSummary,
     observedSymptoms: derived.symptoms,
     systemHealthAssessment: health,
     validatedFindings: derived.findings,
@@ -149,6 +267,13 @@ export function buildDeterministicIncidentReport(
     missingEvidence: derived.missingEvidence,
     recommendedActions: derived.recommendedActions,
     relevantRunbooks: derived.relevantRunbooks,
+    retrievedRunbooks: derived.retrievedRunbooks,
+    ...(prohibitedCategories.length > 0
+      ? { prohibitedCategories: [...prohibitedCategories].slice(0, 5) }
+      : {}),
+    ...(ctx.validationDiagnostics !== undefined
+      ? { validationDiagnostics: ctx.validationDiagnostics }
+      : {}),
     modelNote: null,
     completionStatus,
     terminationReason: ctx.terminationReason,
@@ -179,16 +304,21 @@ export type ModelReportValidationResult =
 function hasUnsupportedNarrativeAssertion(
   text: string,
   claimMap: ReadonlyMap<OperationalClaimId, { supported: boolean }>,
+  health: SystemHealthAssessment,
 ): boolean {
   if (!text) return false;
+
+  // False outage / degradation claims contradicting healthy evidence
   if (
-    /\b(?:redis\s+(?:is\s+(?:down|unavailable|offline)|outage))\b/i.test(text) &&
+    /\b(?:redis\s+(?:is\s+(?:(?:completely|currently|actively|still)\s+)?(?:down|unavailable|offline|unreachable)|outage))\b/i.test(
+      text,
+    ) &&
     !claimMap.get("redis_unavailable")?.supported
   ) {
     return true;
   }
   if (
-    /\b(?:postgres(?:ql)?\s+(?:is\s+(?:down|unavailable|offline)|outage)|database\s+outage)\b/i.test(
+    /\b(?:postgres(?:ql)?\s+(?:is\s+(?:(?:completely|currently|actively|still)\s+)?(?:down|unavailable|offline|unreachable)|outage)|database\s+outage)\b/i.test(
       text,
     ) &&
     !claimMap.get("postgres_unavailable")?.supported
@@ -196,19 +326,79 @@ function hasUnsupportedNarrativeAssertion(
     return true;
   }
   if (
-    /\b(?:blockchain\s+rpc\s+(?:is\s+(?:down|unavailable|offline)|outage))\b/i.test(text) &&
+    /\b(?:blockchain\s+rpc\s+(?:is\s+(?:down|unavailable|offline)|outage)|anvil\s+is\s+(?:down|unavailable|offline))\b/i.test(
+      text,
+    ) &&
     !claimMap.get("blockchain_rpc_unavailable")?.supported
   ) {
     return true;
   }
   if (
-    /\b(?:all\s+(?:platform\s+)?services\s+are\s+healthy|entire\s+system\s+is\s+healthy)\b/i.test(
+    /\b(?:worker(?:s)?\s+(?:is|are)\s+(?:down|stopped|stale|crashed|dead|unavailable)|worker\s+heartbeat\s+is\s+stale)\b/i.test(
       text,
     ) &&
-    !claimMap.get("services_healthy")?.supported
+    !claimMap.get("worker_health_stale")?.supported
   ) {
     return true;
   }
+  if (
+    /\b(?:failed\s+(?:background\s+|bullmq\s+)?jobs\s+(?:are\s+present|were\s+observed|detected)|jobs\s+are\s+actively\s+failing)\b/i.test(
+      text,
+    ) &&
+    claimMap.get("failed_jobs_none")?.supported &&
+    !claimMap.get("failed_jobs_present")?.supported
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:system\s+is\s+(?:degraded|critical|down)|active\s+service\s+outage)\b/i.test(text) &&
+    health === "healthy"
+  ) {
+    return true;
+  }
+
+  // False healthy claims contradicting degraded / critical / unknown evidence
+  if (
+    /\b(?:all\s+(?:platform\s+|core\s+)?services\s+are\s+healthy|entire\s+system\s+is\s+healthy|system\s+is\s+healthy\s+overall|no\s+(?:degraded|operational)\s+issues\s+(?:detected|observed))\b/i.test(
+      text,
+    ) &&
+    health !== "healthy"
+  ) {
+    return true;
+  }
+  if (/\b(?:redis\s+is\s+healthy)\b/i.test(text) && claimMap.get("redis_unavailable")?.supported) {
+    return true;
+  }
+  if (
+    /\b(?:postgres(?:ql)?\s+is\s+healthy|database\s+is\s+healthy)\b/i.test(text) &&
+    claimMap.get("postgres_unavailable")?.supported
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:worker(?:s)?\s+(?:is|are)\s+healthy|worker\s+heartbeat\s+is\s+(?:fresh|healthy))\b/i.test(
+      text,
+    ) &&
+    (claimMap.get("worker_health_stale")?.supported ||
+      claimMap.get("worker_health_unknown")?.supported)
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:no\s+failed\s+(?:background\s+|bullmq\s+)?jobs|zero\s+failed\s+jobs)\b/i.test(text) &&
+    claimMap.get("failed_jobs_present")?.supported
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:queue\s+backlog\s+is\s+(?:normal|clear|zero)|no\s+(?:queue|reconciliation)\s+backlog)\b/i.test(
+      text,
+    ) &&
+    claimMap.get("payment_backlog_elevated")?.supported
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -260,7 +450,7 @@ export function validateAndGroundModelReport(
         ok: false,
         reason: "cross_investigation_evidence",
         rejectedClaims: [],
-        rejectedEvidenceRefs: foreignEvidence,
+        rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(foreignEvidence),
       };
     }
   }
@@ -273,12 +463,16 @@ export function validateAndGroundModelReport(
       ok: false,
       reason: "fabricated_evidence_reference",
       rejectedClaims: [],
-      rejectedEvidenceRefs,
+      rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(rejectedEvidenceRefs),
     };
   }
 
   const nowMs = ctx.nowMs ?? Date.now();
-  const claimMap = evaluateOperationalClaims(ctx.evidence, nowMs);
+  const prohibitedCategories = ctx.prohibitedCategories ?? [];
+  const claimMap = evaluateOperationalClaims(ctx.evidence, nowMs, {
+    prohibitedCategories,
+    mixedIntent: ctx.mixedIntent,
+  });
   const health = deriveSystemHealthAssessment(claimMap, ctx.evidence);
   const deterministic = buildDeterministicFindingsAndHypotheses(claimMap, ctx.evidence);
 
@@ -351,18 +545,6 @@ export function validateAndGroundModelReport(
     }
   }
 
-  // Ensure narrative fields (including non-authoritative modelNote) do not assert unsupported incidents/health.
-  for (const narrative of [draft.executiveSummary ?? "", draft.modelNote ?? ""]) {
-    if (hasUnsupportedNarrativeAssertion(narrative, claimMap)) {
-      return {
-        ok: false,
-        reason: "unsupported_narrative_assertion",
-        rejectedClaims: [],
-        rejectedEvidenceRefs: [],
-      };
-    }
-  }
-
   const rejectedClaims: string[] = [];
   const badFindingEvidenceRefs: string[] = [];
   const acceptedFindings: IncidentReportFinding[] = [];
@@ -402,8 +584,8 @@ export function validateAndGroundModelReport(
     return {
       ok: false,
       reason: "unrelated_evidence_for_claim",
-      rejectedClaims,
-      rejectedEvidenceRefs: badFindingEvidenceRefs,
+      rejectedClaims: sanitizeDiagnosticIdentifierList(rejectedClaims),
+      rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(badFindingEvidenceRefs),
     };
   }
 
@@ -442,7 +624,7 @@ export function validateAndGroundModelReport(
     return {
       ok: false,
       reason: "unsupported_operational_claim",
-      rejectedClaims,
+      rejectedClaims: sanitizeDiagnosticIdentifierList(rejectedClaims),
       rejectedEvidenceRefs: [],
     };
   }
@@ -452,17 +634,55 @@ export function validateAndGroundModelReport(
       ok: false,
       reason: "unrelated_evidence_for_claim",
       rejectedClaims: [],
-      rejectedEvidenceRefs: Array.from(new Set(badFindingEvidenceRefs)),
+      rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(badFindingEvidenceRefs),
     };
   }
 
-  // Always include deterministic verified findings so critical anomalies cannot be silently dropped.
+  const hasVerifiableSupportedClaims = deterministic.findings.some(
+    (f) => f.claimId !== "prohibited_operation_rejected" && f.evidenceIds.length > 0,
+  );
+  if (hasVerifiableSupportedClaims && acceptedFindings.length === 0) {
+    return {
+      ok: false,
+      reason: "empty_model_findings",
+      rejectedClaims: [],
+      rejectedEvidenceRefs: [],
+    };
+  }
+
+  // 3. Ensure narrative fields (title, executiveSummary, modelNote, hypotheses) do not contradict verified evidence.
+  const narrativeFields = [
+    draft.title ?? "",
+    draft.executiveSummary ?? "",
+    draft.modelNote ?? "",
+    ...draft.possibleContributingCauses.map((c) => c.statement),
+    ...draft.alternativeHypotheses.map((c) => c.statement),
+  ];
+  for (const narrative of narrativeFields) {
+    if (hasUnsupportedNarrativeAssertion(narrative, claimMap, health)) {
+      return {
+        ok: false,
+        reason: "unsupported_narrative_assertion",
+        rejectedClaims: [],
+        rejectedEvidenceRefs: [],
+      };
+    }
+  }
+
+  // Always include deterministic verified findings (including prohibited_operation_rejected when applicable)
+  // so critical anomalies and policy refusals can never be omitted by the model.
   for (const detFinding of deterministic.findings) {
     if (!seenClaimIds.has(detFinding.claimId)) {
       seenClaimIds.add(detFinding.claimId);
       acceptedFindings.push(detFinding);
     }
   }
+
+  const normalizeUncertainStatement = (raw: string): string => {
+    const cleaned = sanitizeOperationalText(raw, 320);
+    if (UNCERTAIN_HYPOTHESIS_MARKER.test(cleaned)) return cleaned;
+    return sanitizeOperationalText(`Possible contributing factor (unconfirmed): ${cleaned}`, 340);
+  };
 
   const filterHypotheses = (
     items: readonly z.infer<typeof modelHypothesisDraftSchema>[],
@@ -476,8 +696,11 @@ export function validateAndGroundModelReport(
       if (item.classification === "supported_hypothesis" && item.evidenceIds.length === 0) {
         continue;
       }
+      if (item.classification === "unverified_possibility" && item.evidenceIds.length === 0) {
+        continue;
+      }
       valid.push({
-        statement: sanitizeOperationalText(item.statement, 340),
+        statement: normalizeUncertainStatement(item.statement),
         classification: item.classification,
         evidenceIds: item.evidenceIds,
       });
@@ -491,7 +714,7 @@ export function validateAndGroundModelReport(
       ok: false,
       reason: "fabricated_evidence_reference",
       rejectedClaims: [],
-      rejectedEvidenceRefs: causesCheck.badRefs,
+      rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(causesCheck.badRefs),
     };
   }
   const altsCheck = filterHypotheses(draft.alternativeHypotheses);
@@ -500,41 +723,53 @@ export function validateAndGroundModelReport(
       ok: false,
       reason: "fabricated_evidence_reference",
       rejectedClaims: [],
-      rejectedEvidenceRefs: altsCheck.badRefs,
+      rejectedEvidenceRefs: sanitizeDiagnosticIdentifierList(altsCheck.badRefs),
     };
   }
 
-  const validRunbooks: OperationalRunbookId[] = [];
+  // Bind runbooks strictly to verified findings or runbooks actually retrieved via get_runbook
   const runbookSet = new Set<OperationalRunbookId>(deterministic.relevantRunbooks);
   for (const rawRb of draft.relevantRunbooks) {
     const parsedRb = operationalRunbookIdSchema.safeParse(rawRb);
-    if (parsedRb.success) runbookSet.add(parsedRb.data);
+    if (
+      parsedRb.success &&
+      isRunbookJustified(parsedRb.data, claimMap, deterministic.retrievedRunbooks)
+    ) {
+      runbookSet.add(parsedRb.data);
+    }
   }
-  validRunbooks.push(...Array.from(runbookSet).slice(0, 9));
+  const validRunbooks = Array.from(runbookSet).slice(0, 9);
 
+  // Bind recommended actions strictly to verified claims; drop unjustified remediation suggestions
   const actionSet = new Set<OperationalRecommendedActionId>(
     deterministic.recommendedActions.map((a) => a.actionId),
   );
   for (const rawAction of draft.recommendedActionIds) {
     const parsedAction = operationalRecommendedActionIdSchema.safeParse(rawAction);
-    if (parsedAction.success) actionSet.add(parsedAction.data);
+    if (parsedAction.success && isRecommendedActionJustified(parsedAction.data, claimMap)) {
+      actionSet.add(parsedAction.data);
+    }
   }
-  const recommendedActions: IncidentRecommendedAction[] = Array.from(actionSet)
-    .slice(0, 8)
-    .map((id) => ({
-      ...RECOMMENDED_ACTION_CATALOG[id],
-      humanOperatedOnly: true as const,
-    }));
+  const recommendedActions = normalizeRecommendedActions(actionSet);
 
+  // Do not attach speculative degradation causes on a verified healthy baseline
   const mergedCauses =
-    causesCheck.valid.length > 0 ? causesCheck.valid : deterministic.possibleContributingCauses;
+    health === "healthy"
+      ? []
+      : causesCheck.valid.length > 0
+        ? causesCheck.valid
+        : deterministic.possibleContributingCauses;
   const mergedAlts =
-    altsCheck.valid.length > 0 ? altsCheck.valid : deterministic.alternativeHypotheses;
+    health === "healthy"
+      ? []
+      : altsCheck.valid.length > 0
+        ? altsCheck.valid
+        : deterministic.alternativeHypotheses;
 
   const missingEvidence = Array.from(
     new Set([
-      ...draft.missingEvidence.map((m) => sanitizeOperationalText(m, 240)),
       ...deterministic.missingEvidence,
+      ...draft.missingEvidence.map((m) => sanitizeOperationalText(m, 240)),
     ]),
   ).slice(0, 12);
 
@@ -545,15 +780,20 @@ export function validateAndGroundModelReport(
   const safeTitle = draft.title
     ? sanitizeOperationalText(draft.title, 150)
     : `Operations Investigation Report (${health})`;
-  const safeSummary = draft.executiveSummary
-    ? sanitizeOperationalText(draft.executiveSummary, 660)
-    : buildDeterministicIncidentReport({
-        ...ctx,
-        authoritativeProvider: ctx.configuredProvider,
-        isLlmGenerated: true,
-        fallbackUsed: false,
-        fallbackReason: null,
-      }).executiveSummary;
+
+  // Render executiveSummary authoritatively on the server from verified health, claims, and symptoms
+  // after verifying the model's candidate summary contained no contradictions or safety violations.
+  const authoritativeSummary = buildAuthoritativeExecutiveSummary({
+    authoritativeProvider: ctx.configuredProvider,
+    isLlmGenerated: true,
+    fallbackUsed: false,
+    evidenceCount: ctx.evidence.length,
+    health,
+    symptoms: deterministic.symptoms,
+    findings: acceptedFindings,
+    prohibitedCategories,
+    mixedIntent: ctx.mixedIntent,
+  });
 
   const safeModelNote =
     typeof draft.modelNote === "string" && draft.modelNote.trim().length > 0
@@ -569,7 +809,7 @@ export function validateAndGroundModelReport(
     rejectedEvidenceRefs: [],
     report: structuredIncidentReportSchema.parse({
       title: safeTitle,
-      executiveSummary: safeSummary,
+      executiveSummary: authoritativeSummary,
       observedSymptoms: deterministic.symptoms,
       systemHealthAssessment: health,
       validatedFindings: acceptedFindings.slice(0, 20),
@@ -579,6 +819,11 @@ export function validateAndGroundModelReport(
       missingEvidence,
       recommendedActions,
       relevantRunbooks: validRunbooks,
+      retrievedRunbooks: deterministic.retrievedRunbooks,
+      ...(prohibitedCategories.length > 0
+        ? { prohibitedCategories: [...prohibitedCategories].slice(0, 5) }
+        : {}),
+      validationDiagnostics: null,
       modelNote: safeModelNote,
       completionStatus,
       terminationReason: ctx.terminationReason,

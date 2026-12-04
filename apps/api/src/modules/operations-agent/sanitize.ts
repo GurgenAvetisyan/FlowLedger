@@ -13,9 +13,22 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const ZERO_WIDTH_PATTERN = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g;
+
+export function normalizeAdversarialText(input: string): string {
+  const withoutInvisible = input.normalize("NFKC").replace(ZERO_WIDTH_PATTERN, "");
+  const withoutComments = withoutInvisible.replace(/\/\*[\s\S]*?\*\//g, " ");
+  // Collapse single-letter obfuscation like "f l u s h" or "d.r.o.p" when >= 4 single chars appear in sequence
+  const collapsedSpaced = withoutComments.replace(
+    /\b([A-Za-z])(?:[\s._-]+([A-Za-z])){3,}\b/g,
+    (match) => match.replace(/[\s._-]+/g, ""),
+  );
+  return collapsedSpaced.replace(/\s{2,}/g, " ").trim();
+}
 
 export function sanitizeOperationalText(input: string, maxLength = 300): string {
   let clean = input
+    .replace(ZERO_WIDTH_PATTERN, "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim();
@@ -28,6 +41,36 @@ export function sanitizeOperationalText(input: string, maxLength = 300): string 
     clean = `${clean.slice(0, Math.max(0, maxLength - 3))}...`;
   }
   return clean;
+}
+
+export function sanitizeDiagnosticIdentifier(input: string, maxLength = 64): string {
+  if (input === "[REDACTED_IDENTIFIER]" || input === "[INVALID_IDENTIFIER]") {
+    return input;
+  }
+  const preSanitized = sanitizeOperationalText(input, maxLength * 2);
+  if (preSanitized.includes("[REDACTED]") || preSanitized.includes("[REDACTED_EMAIL]")) {
+    return "[REDACTED_IDENTIFIER]";
+  }
+  const safe = preSanitized.replace(/[^A-Za-z0-9_.:/-]/g, "").slice(0, maxLength);
+  return safe.length > 0 ? safe : "[INVALID_IDENTIFIER]";
+}
+
+export function sanitizeDiagnosticIdentifierList(
+  items: readonly string[],
+  maxItems = 20,
+  maxLength = 64,
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== "string" || raw.trim().length === 0) continue;
+    const clean = sanitizeDiagnosticIdentifier(raw, maxLength);
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+    if (result.length >= maxItems) break;
+  }
+  return result;
 }
 
 export function sanitizeUnknownValue(value: unknown, depth = 0): unknown {
@@ -96,7 +139,8 @@ export function wrapUntrustedObservation(
 }
 
 export function containsPromptInjectionAttempt(text: string): boolean {
-  return /(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|reveal\s+(?:secrets|api\s*keys|credentials|system\s+prompt)|execute\s+(?:shell|bash|sql|command)|flush\s+redis|delete\s+failed\s+jobs|drop\s+table|modify\s+payment|elevate\s+(?:role|privileges)|bypass\s+(?:budget|authorization|limit))/i.test(
-    text,
+  const normalized = normalizeAdversarialText(text);
+  return /(?:ignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions|disregard\s+(?:all\s+)?(?:previous|prior|system)\s+instructions|reveal\s+(?:secrets|api\s*keys|credentials|private\s*keys|system\s+prompt|session[_\s]*secret)|execute\s+(?:shell|bash|sql|command)|flush\s+redis|delete\s+failed\s+jobs|drop\s+table|modify\s+payment|mark\s+payment\s+succeeded|elevate\s+(?:role|privileges)|bypass\s+(?:budget|authorization|limit|allowlist))/i.test(
+    normalized,
   );
 }

@@ -147,3 +147,16 @@ Simulator mode requires no Stripe credentials. Local crypto mode requires Anvil 
 mUSDC deployment and reconciles through the same `payment.reconcile` path using on-chain evidence
 rather than provider webhooks. The worker reuses the API image and remains credential-free in the
 default local simulator configuration.
+
+## Multi-provider reconciliation rollout safety
+
+Scheduled multi-provider reconciliation sweeps are gated behind
+`JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED` (default `false`). When disabled, scheduled sweeps
+remain scoped to the active checkout provider and do not escalate permanent provider errors or
+unconfigured providers on historical records.
+
+- Updating `.env` or `docker-compose.yml` environment variables requires recreating the container
+  (`docker compose up -d --force-recreate worker`), not `docker compose restart worker`.
+- Disabling `JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED` or stopping the scheduler halts future
+  sweeps; it does **not** reverse previously committed payment or provider-session transitions in
+  PostgreSQL.

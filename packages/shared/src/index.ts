@@ -487,3 +487,4 @@ export type CheckoutPublicStatus = z.infer<typeof checkoutPublicStatusSchema>;
 
 export * from "./insights.js";
 export * from "./operations.js";
+export * from "./merchant-pages.js";

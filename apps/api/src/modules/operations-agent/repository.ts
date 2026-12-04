@@ -25,7 +25,20 @@ import {
   platformOperators,
   users,
 } from "../../db/schema.js";
+import { sanitizeDiagnosticIdentifierList, sanitizeOperationalText } from "./sanitize.js";
 import type { InvestigationRecord, OperationsRepository } from "./types.js";
+
+function normalizeStoredTraceStep(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const step = { ...(raw as Record<string, unknown>) };
+  if (typeof step.message === "string" && step.message.length > 300) {
+    step.message = sanitizeOperationalText(step.message, 295);
+  }
+  if (step.toolName === "") step.toolName = null;
+  if (step.errorCode === "") step.errorCode = null;
+  if (step.providerOutcome === "") step.providerOutcome = null;
+  return step;
+}
 
 function mapInvestigation(row: typeof operationsInvestigations.$inferSelect): InvestigationRecord {
   const budget = investigationBudgetSchema.parse(row.budgetJson);
@@ -39,9 +52,10 @@ function mapInvestigation(row: typeof operationsInvestigations.$inferSelect): In
     : [];
   const trace = Array.isArray(row.traceJson)
     ? row.traceJson
-        .map((item) => executionTraceStepSchema.safeParse(item))
+        .map((item) => executionTraceStepSchema.safeParse(normalizeStoredTraceStep(item)))
         .filter((r) => r.success)
         .map((r) => r.data)
+        .sort((a, b) => a.stepNumber - b.stepNumber)
     : [];
 
   return {
@@ -77,17 +91,71 @@ export const MAX_PERSISTED_EVIDENCE_BYTES = 131_072;
 export const MAX_PERSISTED_TRACE_BYTES = 65_536;
 export const DEFAULT_OWNERSHIP_LEASE_MS = 30_000;
 
-function boundPersistedArray<T>(items: readonly T[], maxItems: number, maxBytes: number): T[] {
+export function boundPersistedArray<T>(
+  items: readonly T[],
+  maxItems: number,
+  maxBytes: number,
+): { kept: T[]; truncated: boolean } {
   const sliced = items.slice(0, maxItems);
   const kept: T[] = [];
   let bytes = 2;
+  let byteTruncated = false;
   for (const item of sliced) {
     const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
-    if (bytes + itemBytes > maxBytes) break;
+    if (bytes + itemBytes > maxBytes) {
+      byteTruncated = true;
+      break;
+    }
     kept.push(item);
     bytes += itemBytes;
   }
-  return kept;
+  return {
+    kept,
+    truncated: items.length > sliced.length || byteTruncated,
+  };
+}
+
+export function boundPersistedTrace(
+  steps: readonly ExecutionTraceStep[],
+  maxSteps = MAX_PERSISTED_TRACE_STEPS,
+  maxBytes = MAX_PERSISTED_TRACE_BYTES,
+): { kept: ExecutionTraceStep[]; truncated: boolean } {
+  const fullCheck = boundPersistedArray(steps, maxSteps, maxBytes);
+  if (!fullCheck.truncated) {
+    return fullCheck;
+  }
+
+  const reserveSlots = Math.max(1, maxSteps - 1);
+  const reserveBytes = Math.max(1_024, maxBytes - 512);
+  const partial = boundPersistedArray(steps, reserveSlots, reserveBytes);
+  const lastStep = partial.kept[partial.kept.length - 1];
+  const nowIso = new Date().toISOString();
+  const nextStepNumber = Math.min(500, (lastStep?.stepNumber ?? 0) + 1);
+  const omittedCount = Math.max(1, steps.length - partial.kept.length);
+
+  const notice = executionTraceStepSchema.parse({
+    stepNumber: nextStepNumber,
+    iteration: lastStep?.iteration ?? 0,
+    kind: "lifecycle",
+    toolName: null,
+    sanitizedArgs: null,
+    startedAt: nowIso,
+    endedAt: nowIso,
+    durationMs: 0,
+    outcome: "ok",
+    evidenceIds: [],
+    errorCode: "trace_truncated",
+    providerOutcome: null,
+    remainingIterations: lastStep?.remainingIterations ?? 0,
+    remainingToolCalls: lastStep?.remainingToolCalls ?? 0,
+    terminationReason: lastStep?.terminationReason ?? null,
+    message: `Execution trace truncated: persisted ${partial.kept.length} of ${steps.length} step(s) (${omittedCount} omitted due to storage bounds).`,
+  });
+
+  return {
+    kept: [...partial.kept, notice],
+    truncated: true,
+  };
 }
 
 export class DrizzleOperationsRepository implements OperationsRepository {
@@ -324,6 +392,8 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       .set({
         status: "failed",
         terminationReason: "provider_unavailable",
+        authoritativeProvider: null,
+        reportJson: null,
         fallbackReason: reason.slice(0, 120),
         completedAt: now,
         updatedAt: now,
@@ -390,6 +460,8 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       .set({
         status: "failed",
         terminationReason: "provider_unavailable",
+        authoritativeProvider: null,
+        reportJson: null,
         fallbackReason: "queued_investigation_expired",
         completedAt: now,
         updatedAt: now,
@@ -433,6 +505,8 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       .set({
         status: "cancelled",
         terminationReason: "cancelled",
+        authoritativeProvider: null,
+        reportJson: null,
         cancelRequestedAt: now,
         completedAt: now,
         updatedAt: now,
@@ -482,7 +556,7 @@ export class DrizzleOperationsRepository implements OperationsRepository {
     claimToken: string;
     status: InvestigationStatus;
     terminationReason: InvestigationTerminationReason;
-    authoritativeProvider: OperationsProviderMode;
+    authoritativeProvider: OperationsProviderMode | null;
     model: string | null;
     isLlmGenerated: boolean;
     fallbackUsed: boolean;
@@ -493,16 +567,18 @@ export class DrizzleOperationsRepository implements OperationsRepository {
     trace: ExecutionTraceStep[];
   }): Promise<InvestigationRecord | null> {
     const now = new Date();
-    const boundedEvidence = boundPersistedArray(
+    const boundedEvidenceResult = boundPersistedArray(
       input.evidence,
       MAX_PERSISTED_EVIDENCE_ITEMS,
       MAX_PERSISTED_EVIDENCE_BYTES,
     );
-    const boundedTrace = boundPersistedArray(
+    const boundedTraceResult = boundPersistedTrace(
       input.trace,
       MAX_PERSISTED_TRACE_STEPS,
       MAX_PERSISTED_TRACE_BYTES,
     );
+    const boundedEvidence = boundedEvidenceResult.kept;
+    const boundedTrace = boundedTraceResult.kept;
 
     const conditions = [
       eq(operationsInvestigations.id, input.id),
@@ -514,12 +590,16 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       conditions.push(isNull(operationsInvestigations.cancelRequestedAt));
     }
 
+    const effectiveAuthoritativeProvider = input.report
+      ? (input.authoritativeProvider ?? input.report.authoritativeProvider)
+      : null;
+
     const [row] = await this.database
       .update(operationsInvestigations)
       .set({
         status: input.status,
         terminationReason: input.terminationReason,
-        authoritativeProvider: input.authoritativeProvider,
+        authoritativeProvider: effectiveAuthoritativeProvider,
         model: input.model,
         isLlmGenerated: input.isLlmGenerated,
         fallbackUsed: input.fallbackUsed,
@@ -536,6 +616,20 @@ export class DrizzleOperationsRepository implements OperationsRepository {
 
     if (!row) return null;
 
+    const validationStep = boundedTrace.find((s) => s.kind === "validation_rejected");
+    const correctionAttempted = boundedTrace.some(
+      (s) => s.kind === "provider_turn" && s.providerOutcome === "validation_correction_attempt",
+    );
+    const correctionSucceeded = boundedTrace.some(
+      (s) => s.kind === "lifecycle" && s.providerOutcome === "validation_correction_succeeded",
+    );
+    const rejectedClaims = validationStep?.rejectedClaims
+      ? sanitizeDiagnosticIdentifierList(validationStep.rejectedClaims, 20, 64)
+      : (input.report?.validationDiagnostics?.rejectedClaims ?? []);
+    const rejectedEvidenceRefs = validationStep?.rejectedEvidenceRefs
+      ? sanitizeDiagnosticIdentifierList(validationStep.rejectedEvidenceRefs, 20, 64)
+      : (input.report?.validationDiagnostics?.rejectedEvidenceRefs ?? []);
+
     await this.recordAuditEvent({
       investigationId: row.id,
       actorUserId: row.requestedByUserId,
@@ -543,10 +637,26 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       metadata: {
         status: input.status,
         terminationReason: input.terminationReason,
-        authoritativeProvider: input.authoritativeProvider,
+        authoritativeProvider: effectiveAuthoritativeProvider,
         isLlmGenerated: input.isLlmGenerated,
         fallbackUsed: input.fallbackUsed,
+        fallbackReason: input.fallbackReason,
         toolCallsExecuted: input.usage.toolCallsExecuted,
+        traceTruncated:
+          boundedTraceResult.truncated ||
+          boundedTrace.some((s) => s.errorCode === "trace_truncated"),
+        evidenceTruncated: boundedEvidenceResult.truncated,
+        ...(validationStep?.errorCode
+          ? { initialValidationFailure: validationStep.errorCode }
+          : {}),
+        ...(correctionAttempted
+          ? {
+              validationCorrectionAttempted: true,
+              validationCorrectionSucceeded: correctionSucceeded,
+            }
+          : {}),
+        ...(rejectedClaims.length > 0 ? { rejectedClaims } : {}),
+        ...(rejectedEvidenceRefs.length > 0 ? { rejectedEvidenceRefs } : {}),
       },
     });
 
@@ -564,6 +674,8 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       .set({
         status: "failed",
         terminationReason: reason,
+        authoritativeProvider: null,
+        reportJson: null,
         completedAt: now,
         updatedAt: now,
       })
@@ -607,7 +719,9 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       status: record.status,
       terminationReason: record.terminationReason,
       configuredProvider: record.configuredProvider,
-      authoritativeProvider: record.authoritativeProvider,
+      authoritativeProvider: record.report
+        ? (record.authoritativeProvider ?? record.report.authoritativeProvider)
+        : null,
       model: record.model,
       isLlmGenerated: record.isLlmGenerated,
       fallbackUsed: record.fallbackUsed,
@@ -623,6 +737,19 @@ export class DrizzleOperationsRepository implements OperationsRepository {
   }
 
   toDetail(record: InvestigationRecord): InvestigationDetail {
+    const executionProvider: OperationsProviderMode | null =
+      record.status === "queued"
+        ? null
+        : record.terminationReason === "prohibited_request_rejected"
+          ? "rules"
+          : record.configuredProvider;
+    const traceTruncated = record.trace.some((step) => step.errorCode === "trace_truncated");
+    const evidenceTruncated = Boolean(
+      record.usage &&
+        record.usage.toolCallsExecuted > record.evidence.length &&
+        record.evidence.length >= MAX_PERSISTED_EVIDENCE_ITEMS,
+    );
+
     return investigationDetailSchema.parse({
       ...this.toSummary(record),
       budget: record.budget,
@@ -630,6 +757,9 @@ export class DrizzleOperationsRepository implements OperationsRepository {
       report: record.report,
       evidence: record.evidence,
       trace: record.trace,
+      executionProvider,
+      traceTruncated,
+      evidenceTruncated,
     });
   }
 }

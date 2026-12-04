@@ -1,8 +1,26 @@
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import {
+  cryptoOverviewResponseSchema,
   dashboardMetricsSchema,
   paymentDetailsSchema,
   paymentListResponseSchema,
+  type CryptoNetworkInfo,
+  type CryptoOverviewQuery,
+  type CryptoOverviewResponse,
   type DashboardMetrics,
   type PaymentDetails,
   type PaymentEvent,
@@ -13,10 +31,12 @@ import {
 import type { Database } from "../../db/client.js";
 import {
   cryptoPaymentIntents,
+  cryptoSubmissionIntents,
   cryptoTransferEvidence,
   merchantMembers,
   merchants,
   paymentEvents,
+  paymentProviderSessions,
   payments,
 } from "../../db/schema.js";
 import {
@@ -509,6 +529,332 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     if (detail.access !== "authorized") return detail;
     if (!detail.value) return { access: "authorized", value: undefined };
     return { access: "authorized", value: detail.value.events };
+  }
+
+  async cryptoOverview(
+    userId: string,
+    merchantId: string,
+    query: CryptoOverviewQuery,
+    network: CryptoNetworkInfo,
+  ): Promise<PaymentResult<CryptoOverviewResponse>> {
+    const access = await this.merchantAccess(this.database, userId, merchantId);
+    if (access !== "authorized") return { access };
+
+    return this.database.transaction(
+      async (transaction) => {
+        const tenantBase = and(
+          eq(payments.merchantId, merchantId),
+          eq(merchantMembers.userId, userId),
+          eq(merchants.status, "active"),
+          or(eq(payments.provider, "local_crypto"), eq(payments.paymentMethod, "crypto")),
+        );
+
+        const investigationExistsSql = sql`exists (
+          select 1
+          from ${cryptoTransferEvidence}
+          where ${cryptoTransferEvidence.paymentId} = ${payments.id}
+            and ${cryptoTransferEvidence.merchantId} = ${payments.merchantId}
+            and ${cryptoTransferEvidence.confirmationState} = 'investigation_required'
+        )`;
+
+        const investigationCondition = sql`(${paymentProviderSessions.status} = 'reconciliation_required' or ${investigationExistsSql})`;
+
+        // Summary joins ONLY 1:1 tables (crypto_payment_intents, payment_provider_sessions)
+        // so multiple crypto_transfer_evidence rows can never duplicate monetary totals.
+        const [summaryRow] = await transaction
+          .select({
+            confirmedVolumeMinor: sql<string>`coalesce(sum(${payments.amountMinor}) filter (where ${payments.status} = 'succeeded'), 0)::text`,
+            confirmedTokenAtomic: sql<string>`coalesce(sum(${cryptoPaymentIntents.amountTokenAtomic}) filter (where ${payments.status} = 'succeeded' and ${payments.provider} = 'local_crypto'), 0)::text`,
+            confirmedCount: sql<number>`count(*) filter (where ${payments.status} = 'succeeded')::int`,
+            pendingCount: sql<number>`count(*) filter (where ${payments.status} = 'pending')::int`,
+            processingCount: sql<number>`count(*) filter (where ${payments.status} = 'processing')::int`,
+            pendingVolumeMinor: sql<string>`coalesce(sum(${payments.amountMinor}) filter (where ${payments.status} in ('pending', 'processing')), 0)::text`,
+            investigationCount: sql<number>`count(*) filter (where ${investigationCondition})::int`,
+            blockchainBackedCount: sql<number>`count(*) filter (where ${payments.provider} = 'local_crypto' and ${cryptoPaymentIntents.id} is not null)::int`,
+            seededSandboxCount: sql<number>`count(*) filter (where ${payments.provider} <> 'local_crypto' or ${cryptoPaymentIntents.id} is null)::int`,
+            totalCount: sql<number>`count(*)::int`,
+          })
+          .from(payments)
+          .innerJoin(merchants, eq(merchants.id, payments.merchantId))
+          .innerJoin(
+            merchantMembers,
+            and(
+              eq(merchantMembers.merchantId, payments.merchantId),
+              eq(merchantMembers.userId, userId),
+            ),
+          )
+          .leftJoin(
+            cryptoPaymentIntents,
+            and(
+              eq(cryptoPaymentIntents.paymentId, payments.id),
+              eq(cryptoPaymentIntents.merchantId, payments.merchantId),
+            ),
+          )
+          .leftJoin(
+            paymentProviderSessions,
+            and(
+              eq(paymentProviderSessions.paymentId, payments.id),
+              eq(paymentProviderSessions.merchantId, payments.merchantId),
+            ),
+          )
+          .where(tenantBase);
+
+        const listConditions: Array<SQL | undefined> = [
+          tenantBase,
+          query.status ? inArray(payments.status, query.status) : undefined,
+          query.source === "local_crypto"
+            ? and(
+                eq(payments.provider, "local_crypto"),
+                sql`${cryptoPaymentIntents.id} is not null`,
+              )
+            : query.source === "sandbox"
+              ? or(ne(payments.provider, "local_crypto"), sql`${cryptoPaymentIntents.id} is null`)
+              : undefined,
+          query.investigationOnly ? investigationCondition : undefined,
+        ];
+
+        if (query.search) {
+          const pattern = `%${escapeSearch(query.search)}%`;
+          listConditions.push(
+            or(
+              ilike(payments.reference, pattern),
+              ilike(payments.customerName, pattern),
+              ilike(payments.customerEmail, pattern),
+              ilike(cryptoPaymentIntents.receivingAddress, pattern),
+              sql`exists (
+                select 1
+                from ${cryptoTransferEvidence}
+                where ${cryptoTransferEvidence.paymentId} = ${payments.id}
+                  and ${cryptoTransferEvidence.merchantId} = ${payments.merchantId}
+                  and ${cryptoTransferEvidence.txHash} ilike ${pattern} escape '\\'
+              )`,
+              sql`exists (
+                select 1
+                from ${cryptoSubmissionIntents}
+                where ${cryptoSubmissionIntents.paymentIntentId} = ${cryptoPaymentIntents.id}
+                  and ${cryptoSubmissionIntents.txHash} ilike ${pattern} escape '\\'
+              )`,
+            ),
+          );
+        }
+
+        const listWhere = and(...listConditions);
+
+        const [totalRow] = await transaction
+          .select({ total: count() })
+          .from(payments)
+          .innerJoin(merchants, eq(merchants.id, payments.merchantId))
+          .innerJoin(
+            merchantMembers,
+            and(
+              eq(merchantMembers.merchantId, payments.merchantId),
+              eq(merchantMembers.userId, userId),
+            ),
+          )
+          .leftJoin(
+            cryptoPaymentIntents,
+            and(
+              eq(cryptoPaymentIntents.paymentId, payments.id),
+              eq(cryptoPaymentIntents.merchantId, payments.merchantId),
+            ),
+          )
+          .leftJoin(
+            paymentProviderSessions,
+            and(
+              eq(paymentProviderSessions.paymentId, payments.id),
+              eq(paymentProviderSessions.merchantId, payments.merchantId),
+            ),
+          )
+          .where(listWhere);
+
+        const pageRows = await transaction
+          .select({
+            payment: payments,
+            intent: cryptoPaymentIntents,
+            providerSessionStatus: paymentProviderSessions.status,
+          })
+          .from(payments)
+          .innerJoin(merchants, eq(merchants.id, payments.merchantId))
+          .innerJoin(
+            merchantMembers,
+            and(
+              eq(merchantMembers.merchantId, payments.merchantId),
+              eq(merchantMembers.userId, userId),
+            ),
+          )
+          .leftJoin(
+            cryptoPaymentIntents,
+            and(
+              eq(cryptoPaymentIntents.paymentId, payments.id),
+              eq(cryptoPaymentIntents.merchantId, payments.merchantId),
+            ),
+          )
+          .leftJoin(
+            paymentProviderSessions,
+            and(
+              eq(paymentProviderSessions.paymentId, payments.id),
+              eq(paymentProviderSessions.merchantId, payments.merchantId),
+            ),
+          )
+          .where(listWhere)
+          .orderBy(desc(payments.createdAt), desc(payments.id))
+          .limit(query.pageSize)
+          .offset((query.page - 1) * query.pageSize);
+
+        const blockchainPaymentIds = pageRows
+          .filter((row) => row.payment.provider === "local_crypto" && row.intent !== null)
+          .map((row) => row.payment.id);
+        const blockchainIntentIds = pageRows
+          .filter((row) => row.payment.provider === "local_crypto" && row.intent !== null)
+          .map((row) => row.intent!.id);
+
+        const evidenceByPaymentId = new Map<
+          string,
+          Array<typeof cryptoTransferEvidence.$inferSelect>
+        >();
+        if (blockchainPaymentIds.length > 0) {
+          const allEvidence = await transaction
+            .select()
+            .from(cryptoTransferEvidence)
+            .where(
+              and(
+                eq(cryptoTransferEvidence.merchantId, merchantId),
+                inArray(cryptoTransferEvidence.paymentId, blockchainPaymentIds),
+              ),
+            )
+            .orderBy(desc(cryptoTransferEvidence.updatedAt), desc(cryptoTransferEvidence.id));
+          for (const entry of allEvidence) {
+            const existing = evidenceByPaymentId.get(entry.paymentId);
+            if (existing) existing.push(entry);
+            else evidenceByPaymentId.set(entry.paymentId, [entry]);
+          }
+        }
+
+        const activeSubmissionByIntentId = new Map<string, string | null>();
+        if (blockchainIntentIds.length > 0) {
+          const submissions = await transaction
+            .select({
+              paymentIntentId: cryptoSubmissionIntents.paymentIntentId,
+              txHash: cryptoSubmissionIntents.txHash,
+            })
+            .from(cryptoSubmissionIntents)
+            .where(
+              and(
+                inArray(cryptoSubmissionIntents.paymentIntentId, blockchainIntentIds),
+                ne(cryptoSubmissionIntents.state, "failed"),
+              ),
+            )
+            .orderBy(desc(cryptoSubmissionIntents.createdAt), desc(cryptoSubmissionIntents.id));
+          for (const submission of submissions) {
+            if (!activeSubmissionByIntentId.has(submission.paymentIntentId)) {
+              activeSubmissionByIntentId.set(submission.paymentIntentId, submission.txHash);
+            }
+          }
+        }
+
+        const items = pageRows.map((row) => {
+          const isBlockchainBacked = row.payment.provider === "local_crypto" && row.intent !== null;
+          if (!isBlockchainBacked || !row.intent) {
+            return {
+              id: row.payment.id,
+              merchantId: row.payment.merchantId,
+              reference: row.payment.reference,
+              amountMinor: row.payment.amountMinor.toString(),
+              currency: row.payment.currency,
+              status: row.payment.status,
+              provider: row.payment.provider,
+              isBlockchainBacked: false,
+              customerName: row.payment.customerName,
+              customerEmail: row.payment.customerEmail,
+              createdAt: row.payment.createdAt.toISOString(),
+              updatedAt: row.payment.updatedAt.toISOString(),
+              succeededAt: row.payment.succeededAt?.toISOString() ?? null,
+              providerSessionStatus: row.providerSessionStatus ?? null,
+              investigationRequired: row.providerSessionStatus === "reconciliation_required",
+              crypto: null,
+            };
+          }
+
+          const evidenceRows = evidenceByPaymentId.get(row.payment.id) ?? [];
+          const preferred =
+            evidenceRows.find((entry) => entry.confirmationState === "investigation_required") ??
+            evidenceRows.find((entry) => entry.confirmationState === "confirmed") ??
+            evidenceRows.find((entry) => entry.matchedExpectedAmount) ??
+            evidenceRows[0];
+          const fallbackTxHash = activeSubmissionByIntentId.get(row.intent.id) ?? null;
+          const investigationRequired =
+            row.providerSessionStatus === "reconciliation_required" ||
+            evidenceRows.some((entry) => entry.confirmationState === "investigation_required");
+
+          return {
+            id: row.payment.id,
+            merchantId: row.payment.merchantId,
+            reference: row.payment.reference,
+            amountMinor: row.payment.amountMinor.toString(),
+            currency: row.payment.currency,
+            status: row.payment.status,
+            provider: row.payment.provider,
+            isBlockchainBacked: true,
+            customerName: row.payment.customerName,
+            customerEmail: row.payment.customerEmail,
+            createdAt: row.payment.createdAt.toISOString(),
+            updatedAt: row.payment.updatedAt.toISOString(),
+            succeededAt: row.payment.succeededAt?.toISOString() ?? null,
+            providerSessionStatus: row.providerSessionStatus ?? null,
+            investigationRequired,
+            crypto: {
+              networkName: LOCAL_CRYPTO_NETWORK_NAME,
+              chainId: row.intent.chainId.toString(),
+              chainInstanceId: row.intent.chainInstanceId,
+              tokenSymbol: LOCAL_CRYPTO_TOKEN_SYMBOL,
+              tokenAddress: row.intent.tokenAddress,
+              receivingAddress: row.intent.receivingAddress,
+              amountTokenAtomic: row.intent.amountTokenAtomic.toString(),
+              amountTokenDisplay: formatTokenAtomic(row.intent.amountTokenAtomic),
+              txHash: preferred?.txHash ?? fallbackTxHash,
+              confirmationsObserved: preferred?.confirmationsObserved ?? 0,
+              requiredConfirmations: row.intent.requiredConfirmations,
+              confirmationState: preferred?.confirmationState ?? null,
+              observedAt: preferred?.observedAt?.toISOString() ?? null,
+              confirmedAt: preferred?.confirmedAt?.toISOString() ?? null,
+              diagnosticCode: preferred?.diagnosticCode ?? null,
+              evidenceCount: evidenceRows.length,
+            },
+          };
+        });
+
+        const confirmedTokenAtomic = BigInt(summaryRow?.confirmedTokenAtomic ?? "0");
+        const total = totalRow?.total ?? 0;
+
+        return {
+          access: "authorized",
+          value: cryptoOverviewResponseSchema.parse({
+            merchantId,
+            currency: "USD",
+            network,
+            summary: {
+              confirmedVolumeMinor: summaryRow?.confirmedVolumeMinor ?? "0",
+              confirmedTokenAtomic: confirmedTokenAtomic.toString(),
+              confirmedTokenDisplay: formatTokenAtomic(confirmedTokenAtomic),
+              confirmedCount: summaryRow?.confirmedCount ?? 0,
+              pendingCount: summaryRow?.pendingCount ?? 0,
+              processingCount: summaryRow?.processingCount ?? 0,
+              pendingVolumeMinor: summaryRow?.pendingVolumeMinor ?? "0",
+              investigationCount: summaryRow?.investigationCount ?? 0,
+              blockchainBackedCount: summaryRow?.blockchainBackedCount ?? 0,
+              seededSandboxCount: summaryRow?.seededSandboxCount ?? 0,
+              totalCount: summaryRow?.totalCount ?? 0,
+            },
+            items,
+            total,
+            page: query.page,
+            pageSize: query.pageSize,
+            totalPages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
+          }),
+        };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
   }
 
   async transition(

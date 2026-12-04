@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Wallet } from "ethers";
 import type { Database } from "../../../db/client.js";
 import {
@@ -37,6 +37,22 @@ function sessionId(): string {
   return `${LOCAL_CRYPTO_SESSION_PREFIX}${randomBytes(16).toString("hex")}`;
 }
 
+function isRpcConnectivityError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const message = error.message.toLowerCase();
+  return (
+    message.includes("timed out") ||
+    message.includes("econnrefused") ||
+    message.includes("econnreset") ||
+    message.includes("enotfound") ||
+    message.includes("fetch failed") ||
+    message.includes("network") ||
+    message.includes("socket") ||
+    message.includes("could not detect network") ||
+    message.includes("server_error")
+  );
+}
+
 export class CryptoPaymentProvider implements CheckoutProvider {
   readonly id = LOCAL_CRYPTO_PROVIDER_ID;
 
@@ -55,15 +71,29 @@ export class CryptoPaymentProvider implements CheckoutProvider {
     try {
       await assertLocalChain(rpc, this.config.chainId);
     } catch (error) {
+      if (isRpcConnectivityError(error)) {
+        throw new AmbiguousProviderError(
+          error instanceof Error ? error.message : "Local blockchain unavailable",
+          "rpc_unavailable",
+        );
+      }
       throw new AmbiguousProviderError(
         error instanceof Error ? error.message : "Local blockchain unavailable",
+        "rpc_unavailable",
       );
     }
     try {
       await assertTrustedDeployment(rpc, this.config.tokenAddress, this.config.chainInstanceId);
     } catch (error) {
+      if (isRpcConnectivityError(error)) {
+        throw new AmbiguousProviderError(
+          error instanceof Error ? error.message : "Local blockchain unavailable",
+          "rpc_unavailable",
+        );
+      }
       throw new DefiniteProviderError(
         error instanceof Error ? error.message : "Local crypto deployment identity mismatch",
+        "deployment_identity_mismatch",
       );
     }
 
@@ -78,10 +108,16 @@ export class CryptoPaymentProvider implements CheckoutProvider {
       )
       .limit(1);
     if (!deployment) {
-      throw new DefiniteProviderError("Local crypto token deployment is not registered");
+      throw new DefiniteProviderError(
+        "Local crypto token deployment is not registered",
+        "deployment_identity_mismatch",
+      );
     }
     if (deployment.chainId !== LOCAL_CRYPTO_CHAIN_ID) {
-      throw new DefiniteProviderError("Registered crypto deployment is not local");
+      throw new DefiniteProviderError(
+        "Registered crypto deployment is not local",
+        "chain_id_mismatch",
+      );
     }
 
     const existing = await this.database
@@ -125,31 +161,64 @@ export class CryptoPaymentProvider implements CheckoutProvider {
 
   async retrieveCheckout(sessionIdValue: string): Promise<ProviderCheckoutSession> {
     if (!sessionIdValue.startsWith(LOCAL_CRYPTO_SESSION_PREFIX)) {
-      throw new DefiniteProviderError("Unknown crypto checkout session");
+      throw new DefiniteProviderError("Unknown crypto checkout session", "invalid_session_id");
     }
     const [intent] = await this.database
       .select()
       .from(cryptoPaymentIntents)
       .where(eq(cryptoPaymentIntents.providerSessionId, sessionIdValue))
       .limit(1);
-    if (!intent) throw new DefiniteProviderError("Crypto checkout session not found");
+    if (!intent) {
+      throw new DefiniteProviderError("Crypto checkout session not found", "session_not_found");
+    }
     if (intent.chainInstanceId !== this.config.chainInstanceId) {
-      throw new DefiniteProviderError("Crypto checkout belongs to an incompatible chain instance");
+      throw new DefiniteProviderError(
+        "Crypto checkout belongs to an incompatible chain instance",
+        "chain_instance_mismatch",
+      );
     }
     if (normalizeAddress(intent.tokenAddress) !== normalizeAddress(this.config.tokenAddress)) {
-      throw new DefiniteProviderError("Crypto checkout token does not match trusted deployment");
+      throw new DefiniteProviderError(
+        "Crypto checkout token does not match trusted deployment",
+        "token_mismatch",
+      );
     }
     if (intent.chainId !== this.config.chainId) {
-      throw new DefiniteProviderError("Crypto checkout chain ID does not match configuration");
+      throw new DefiniteProviderError(
+        "Crypto checkout chain ID does not match configuration",
+        "chain_id_mismatch",
+      );
     }
 
     const rpc = createCryptoProvider(this.config);
-    await assertLocalChain(rpc, this.config.chainId);
+    try {
+      await assertLocalChain(rpc, this.config.chainId);
+    } catch (error) {
+      if (isRpcConnectivityError(error)) {
+        throw new AmbiguousProviderError(
+          error instanceof Error ? error.message : "Local blockchain unavailable",
+          "rpc_unavailable",
+        );
+      }
+      throw new DefiniteProviderError(
+        error instanceof Error
+          ? error.message
+          : "Configured RPC is not the allowlisted local chain",
+        "chain_id_mismatch",
+      );
+    }
     try {
       await assertTrustedDeployment(rpc, this.config.tokenAddress, this.config.chainInstanceId);
     } catch (error) {
+      if (isRpcConnectivityError(error)) {
+        throw new AmbiguousProviderError(
+          error instanceof Error ? error.message : "Local blockchain unavailable",
+          "rpc_unavailable",
+        );
+      }
       throw new DefiniteProviderError(
         error instanceof Error ? error.message : "Local crypto deployment identity mismatch",
+        "deployment_identity_mismatch",
       );
     }
 
@@ -187,13 +256,22 @@ export class CryptoPaymentProvider implements CheckoutProvider {
       }
     }
 
-    const { qualifying, mismatches } = await verifyQualifyingTransfer(rpc, {
-      chainId: intent.chainId,
-      tokenAddress: intent.tokenAddress,
-      receivingAddress: intent.receivingAddress,
-      amountTokenAtomic: intent.amountTokenAtomic,
-      requiredConfirmations: intent.requiredConfirmations,
-    });
+    let qualifying;
+    let mismatches;
+    try {
+      ({ qualifying, mismatches } = await verifyQualifyingTransfer(rpc, {
+        chainId: intent.chainId,
+        tokenAddress: intent.tokenAddress,
+        receivingAddress: intent.receivingAddress,
+        amountTokenAtomic: intent.amountTokenAtomic,
+        requiredConfirmations: intent.requiredConfirmations,
+      }));
+    } catch (error) {
+      throw new AmbiguousProviderError(
+        error instanceof Error ? error.message : "Blockchain verification RPC failed",
+        "rpc_unavailable",
+      );
+    }
 
     if (!qualifying) {
       if (mismatches.length > 0) {
@@ -217,7 +295,7 @@ export class CryptoPaymentProvider implements CheckoutProvider {
               logIndex: mismatch.logIndex,
               blockNumber: BigInt(receipt.blockNumber),
               blockHash: receipt.blockHash,
-              fromAddress: intent.receivingAddress,
+              fromAddress: mismatch.fromAddress,
               toAddress: intent.receivingAddress,
               tokenAddress: intent.tokenAddress,
               amountTokenAtomic: mismatch.amount,
@@ -232,10 +310,15 @@ export class CryptoPaymentProvider implements CheckoutProvider {
         }
       }
       const expired = intent.expiresAt.getTime() <= now.getTime();
-      if (postConfirmationInvalidation) {
-        return this.toSession(intent, expired ? "expired" : "open", "unpaid", null);
-      }
-      return this.toSession(intent, expired ? "expired" : "open", "unpaid", null);
+      return this.toSession(
+        intent,
+        expired ? "expired" : "open",
+        "unpaid",
+        null,
+        postConfirmationInvalidation
+          ? { investigationRequired: true, diagnosticCode: "post_confirmation_reorg" }
+          : undefined,
+      );
     }
 
     const confirmed = qualifying.confirmations >= intent.requiredConfirmations;
@@ -245,7 +328,7 @@ export class CryptoPaymentProvider implements CheckoutProvider {
         ? "confirming"
         : "observed";
 
-    await this.database
+    const [persistedEvidence] = await this.database
       .insert(cryptoTransferEvidence)
       .values({
         intentId: intent.id,
@@ -281,18 +364,24 @@ export class CryptoPaymentProvider implements CheckoutProvider {
           confirmationState,
           confirmationsObserved: qualifying.confirmations,
           matchedExpectedAmount: true,
-          confirmedAt: confirmed ? now : null,
+          confirmedAt: confirmed
+            ? sql`coalesce(${cryptoTransferEvidence.confirmedAt}, ${now})`
+            : null,
           invalidatedAt: null,
           diagnosticCode: null,
           updatedAt: now,
         },
-      });
+      })
+      .returning({ confirmedAt: cryptoTransferEvidence.confirmedAt });
 
     return this.toSession(
       intent,
       confirmed ? "complete" : "open",
       confirmed ? "paid" : "unpaid",
-      confirmed ? now : null,
+      confirmed ? (persistedEvidence?.confirmedAt ?? now) : null,
+      postConfirmationInvalidation
+        ? { investigationRequired: true, diagnosticCode: "post_confirmation_reorg" }
+        : undefined,
     );
   }
 
@@ -301,6 +390,7 @@ export class CryptoPaymentProvider implements CheckoutProvider {
     void signature;
     throw new DefiniteProviderError(
       "Local crypto payments do not use provider webhooks; reconcile from blockchain state",
+      "provider_rejected",
     );
   }
 
@@ -309,6 +399,7 @@ export class CryptoPaymentProvider implements CheckoutProvider {
     state: ProviderCheckoutSession["state"],
     paymentState: ProviderCheckoutSession["paymentState"],
     confirmedAt: Date | null,
+    diagnostics?: { investigationRequired: boolean; diagnosticCode: string },
   ): ProviderCheckoutSession {
     return {
       sessionId: intent.providerSessionId,
@@ -324,6 +415,12 @@ export class CryptoPaymentProvider implements CheckoutProvider {
       paymentId: intent.paymentId,
       merchantId: intent.merchantId,
       fee: { status: "known", amountMinor: 0n, currency: "USD" },
+      ...(diagnostics
+        ? {
+            investigationRequired: diagnostics.investigationRequired,
+            diagnosticCode: diagnostics.diagnosticCode,
+          }
+        : {}),
     };
   }
 

@@ -27,6 +27,8 @@ export default function LoginPage() {
       });
     },
   });
+  const searchParams = new URLSearchParams(location.search);
+  const passwordChanged = searchParams.get("reason") === "password_changed";
   const message =
     login.error instanceof ApiError && login.error.status === 503
       ? "Authentication is temporarily unavailable. Please try again."
@@ -38,6 +40,15 @@ export default function LoginPage() {
     <AuthLayout>
       <h1 className="text-3xl font-semibold tracking-tight">Welcome back</h1>
       <p className="mt-2 text-sm text-muted-foreground">Sign in to your merchant workspace.</p>
+      {passwordChanged ? (
+        <p
+          role="status"
+          className="mt-4 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success"
+        >
+          Your password was updated and existing sessions were revoked. Sign in with your new
+          password.
+        </p>
+      ) : null}
       <form className="mt-8 space-y-5" onSubmit={form.handleSubmit((data) => login.mutate(data))}>
         <FormField label="Email address" error={form.formState.errors.email?.message}>
           {(accessibility) => (

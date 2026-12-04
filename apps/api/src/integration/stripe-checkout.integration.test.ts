@@ -457,17 +457,20 @@ describe("Stripe checkout real infrastructure", () => {
 
   it("reconciles indeterminate provider setup without creating a second payable session", async () => {
     const tenant = await createLinkTenant();
+    let createdPaymentIntentId: string | null = null;
     const createCheckout = vi
       .fn()
       .mockRejectedValueOnce(new AmbiguousProviderError())
-      .mockImplementation(async (request) =>
-        providerSession({
+      .mockImplementation(async (request) => {
+        const createdSession = providerSession({
           checkoutSessionId: request.checkoutSessionId,
           paymentId: request.paymentId,
           merchantId: request.merchantId,
           amountMinor: request.amountMinor,
-        }),
-      );
+        });
+        createdPaymentIntentId = createdSession.paymentIntentId;
+        return createdSession;
+      });
     const provider = mockProvider({ createCheckout });
     const repository = new DrizzlePaymentLinkRepository(database, provider);
     const created = await repository.initiateCheckout(tenant.token, {
@@ -490,6 +493,7 @@ describe("Stripe checkout real infrastructure", () => {
     const retrieveCheckout = vi.fn().mockImplementation(async (sessionId: string) =>
       providerSession({
         sessionId,
+        paymentIntentId: createdPaymentIntentId,
         checkoutSessionId: operation.rows[0]!.checkout_session_id,
         paymentId: operation.rows[0]!.payment_id,
         merchantId: tenant.merchantId,

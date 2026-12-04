@@ -1100,7 +1100,12 @@ export function createOperationsToolRegistry(
       }
 
       const statusList = Object.entries(providers)
-        .map(([k, v]) => `${k}=${String(v.status)}`)
+        .map(([k, v]) => {
+          const status = String(v.status);
+          if (status === "not_configured") return `${k}=not_configured`;
+          const role = v.enabled === true ? "active" : "standby";
+          return `${k}=${status} (${role})`;
+        })
         .join(", ");
 
       return {

@@ -67,6 +67,84 @@ export class OperationsToolRegistry {
     );
   }
 
+  validateCall(params: {
+    toolName: string;
+    rawArgs: unknown;
+    grantedScopes: ReadonlySet<ToolAuthorizationScope>;
+  }):
+    | {
+        ok: true;
+        toolName: OperationsToolName;
+        validatedArgs: unknown;
+        sanitizedArgs: Record<string, unknown>;
+      }
+    | {
+        ok: false;
+        errorCode: "unknown_tool" | "unauthorized_scope" | "invalid_arguments";
+        message: string;
+        sanitizedArgs: Record<string, unknown> | null;
+      } {
+    const parsedName = operationsToolNameSchema.safeParse(params.toolName);
+    if (!parsedName.success) {
+      return {
+        ok: false,
+        errorCode: "unknown_tool",
+        message: "Requested tool is not registered in the allowlisted tool registry.",
+        sanitizedArgs: null,
+      };
+    }
+
+    const definition = this.tools.get(parsedName.data);
+    if (!definition) {
+      return {
+        ok: false,
+        errorCode: "unknown_tool",
+        message: "Requested tool is not enabled in this runtime.",
+        sanitizedArgs: null,
+      };
+    }
+
+    if (!params.grantedScopes.has(definition.requiredScope)) {
+      return {
+        ok: false,
+        errorCode: "unauthorized_scope",
+        message: "Caller does not hold the required platform operator authorization scope.",
+        sanitizedArgs: null,
+      };
+    }
+
+    const normalizedRaw =
+      params.rawArgs === undefined || params.rawArgs === null ? {} : params.rawArgs;
+    if (typeof normalizedRaw !== "object" || Array.isArray(normalizedRaw)) {
+      return {
+        ok: false,
+        errorCode: "invalid_arguments",
+        message: "Tool arguments must be a JSON object.",
+        sanitizedArgs: null,
+      };
+    }
+
+    const validatedArgs = definition.inputSchema.safeParse(normalizedRaw);
+    if (!validatedArgs.success) {
+      return {
+        ok: false,
+        errorCode: "invalid_arguments",
+        message: `Tool arguments failed schema validation: ${validatedArgs.error.issues
+          .slice(0, 3)
+          .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+          .join("; ")}`,
+        sanitizedArgs: sanitizeUnknownValue(normalizedRaw) as Record<string, unknown>,
+      };
+    }
+
+    return {
+      ok: true,
+      toolName: definition.name,
+      validatedArgs: validatedArgs.data,
+      sanitizedArgs: sanitizeUnknownValue(validatedArgs.data) as Record<string, unknown>,
+    };
+  }
+
   async invoke(params: {
     toolName: string;
     rawArgs: unknown;

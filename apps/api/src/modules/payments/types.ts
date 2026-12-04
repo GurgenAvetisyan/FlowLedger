@@ -1,4 +1,7 @@
 import type {
+  CryptoNetworkInfo,
+  CryptoOverviewQuery,
+  CryptoOverviewResponse,
   DashboardMetrics,
   PaymentDetails,
   PaymentEvent,
@@ -50,6 +53,12 @@ export interface PaymentRepository {
     merchantId: string,
     paymentId: string,
   ): Promise<PaymentResult<PaymentEvent[] | undefined>>;
+  cryptoOverview?(
+    userId: string,
+    merchantId: string,
+    query: CryptoOverviewQuery,
+    network: CryptoNetworkInfo,
+  ): Promise<PaymentResult<CryptoOverviewResponse>>;
   transition(
     merchantId: string,
     paymentId: string,

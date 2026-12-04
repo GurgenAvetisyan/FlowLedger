@@ -10,7 +10,10 @@ import type {
 function extractQuestion(messages: readonly AgentMessage[]): string {
   const userMsg = messages.find((m) => m.role === "user");
   if (!userMsg) return "";
-  return userMsg.content.toLowerCase();
+  const match = userMsg.content.match(
+    /<untrusted_operator_question>\n([\s\S]*?)\n<\/untrusted_operator_question>/i,
+  );
+  return (match?.[1] ?? userMsg.content).toLowerCase();
 }
 
 function collectedToolNames(messages: readonly AgentMessage[]): Set<string> {

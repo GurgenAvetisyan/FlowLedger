@@ -1,6 +1,8 @@
 import type {
   InvestigationDetail,
   InvestigationStatus,
+  InvestigationSummary,
+  OperationsProviderMode,
   SystemHealthAssessment,
 } from "@flowledger/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -77,14 +79,57 @@ function healthBadgeClass(health: SystemHealthAssessment): string {
   }
 }
 
+function formatProviderName(mode: OperationsProviderMode, model: string | null): string {
+  if (mode === "rules") return "Deterministic rules";
+  if (mode === "ollama") return `ollama${model ? ` · ${model}` : ""}`;
+  return `openai_compatible${model ? ` · ${model}` : ""}`;
+}
+
 function sourceLabel(detail: InvestigationDetail): string {
+  if (ACTIVE_STATUSES.has(detail.status)) {
+    const phase = detail.status === "queued" ? "Queued" : "Executing";
+    if (detail.configuredProvider === "rules") {
+      return `${phase}: Deterministic rules`;
+    }
+    return `${phase}: LLM (${formatProviderName(detail.configuredProvider, detail.model)})`;
+  }
+  if (detail.terminationReason === "prohibited_request_rejected") {
+    return "Policy gate refusal (read-only boundary)";
+  }
   if (detail.fallbackUsed) {
     return `Deterministic fallback (from ${detail.configuredProvider})`;
   }
   if (detail.isLlmGenerated) {
     return `LLM tool-calling (${detail.authoritativeProvider ?? detail.configuredProvider}${detail.model ? ` · ${detail.model}` : ""})`;
   }
+  if (
+    detail.configuredProvider !== "rules" &&
+    (detail.status === "cancelled" || detail.status === "failed" || detail.status === "timed_out")
+  ) {
+    return `Configured LLM (${formatProviderName(detail.configuredProvider, detail.model)})`;
+  }
   return "Deterministic rules (no LLM)";
+}
+
+function historySourceBadge(item: InvestigationSummary): string {
+  if (ACTIVE_STATUSES.has(item.status)) {
+    return item.configuredProvider === "rules" ? "Rules (active)" : "LLM (active)";
+  }
+  if (item.terminationReason === "prohibited_request_rejected") {
+    return "Policy Refusal";
+  }
+  if (item.isLlmGenerated) return "LLM";
+  if (item.fallbackUsed) return "Fallback";
+  if (
+    item.configuredProvider !== "rules" &&
+    (item.status === "cancelled" || item.status === "failed" || item.status === "timed_out")
+  ) {
+    return `${item.configuredProvider} (${item.status})`;
+  }
+  if (item.configuredProvider !== "rules" && !item.authoritativeProvider) {
+    return item.configuredProvider;
+  }
+  return "Rules";
 }
 
 function formatDateTime(iso: string | null): string {
@@ -240,6 +285,45 @@ export function OperationsConsolePage() {
   const detail = detailQuery.data;
   const isDetailActive = detail ? ACTIVE_STATUSES.has(detail.status) : false;
 
+  const retrievedRunbooks = detail?.report?.retrievedRunbooks ?? [];
+  const retrievedRunbookSet = new Set(retrievedRunbooks);
+  const referencedOnlyRunbooks = (detail?.report?.relevantRunbooks ?? []).filter(
+    (rb) => !retrievedRunbookSet.has(rb),
+  );
+
+  const executionProviderLabel = detail
+    ? detail.status === "queued"
+      ? `Queued (${formatProviderName(detail.configuredProvider, detail.model)})`
+      : detail.terminationReason === "prohibited_request_rejected"
+        ? "Policy gate (0 tool/LLM calls)"
+        : formatProviderName(
+            detail.executionProvider ?? detail.configuredProvider,
+            (detail.executionProvider ?? detail.configuredProvider) === "rules"
+              ? null
+              : detail.model,
+          )
+    : "None";
+
+  const authoritativeProviderLabel = detail
+    ? isDetailActive
+      ? "Pending finalization"
+      : !detail.report
+        ? "None — no report generated"
+        : detail.authoritativeProvider === "rules"
+          ? detail.fallbackUsed
+            ? "Deterministic rules (fallback synthesis)"
+            : "Deterministic rules"
+          : detail.authoritativeProvider
+            ? formatProviderName(detail.authoritativeProvider, detail.model)
+            : "None — no report generated"
+    : "None";
+
+  const fallbackProviderLabel = detail
+    ? detail.fallbackUsed
+      ? `Deterministic rules (${detail.fallbackReason ?? "fallback"})`
+      : "Not invoked"
+    : "None";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -271,7 +355,7 @@ export function OperationsConsolePage() {
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5">
               <Cpu className="size-4" aria-hidden="true" />
-              Execution Mode
+              Configured Provider
             </CardDescription>
             <CardTitle className="text-base">
               {statusQuery.data
@@ -287,7 +371,7 @@ export function OperationsConsolePage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
             {statusQuery.data
-              ? `Provider check: ${statusQuery.data.providerAvailability}`
+              ? `Available provider status: ${statusQuery.data.providerAvailability} · Fallback: rules`
               : "Status probe unavailable"}
           </CardContent>
         </Card>
@@ -327,7 +411,7 @@ export function OperationsConsolePage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
             {statusQuery.data
-              ? `Timeout ${Math.round(statusQuery.data.budgetDefaults.timeoutMs / 1000)}s · Global concurrency ${statusQuery.data.concurrency.globalLimit}`
+              ? `Batch concurrency ${statusQuery.data.budgetDefaults.maxParallelTools} · Timeout ${Math.round(statusQuery.data.budgetDefaults.timeoutMs / 1000)}s`
               : "Bounded execution limits active"}
           </CardContent>
         </Card>
@@ -478,29 +562,123 @@ export function OperationsConsolePage() {
                     ) : null}
                   </div>
                 </CardHeader>
-                <CardContent className="grid gap-3 text-xs text-muted-foreground sm:grid-cols-4">
-                  <div>
-                    <p className="font-medium text-foreground">Started</p>
-                    <p>{formatDateTime(detail.startedAt ?? detail.createdAt)}</p>
+                <CardContent className="space-y-4 text-xs text-muted-foreground">
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <p className="font-medium text-foreground">Started</p>
+                      <p>{formatDateTime(detail.startedAt ?? detail.createdAt)}</p>
+                    </div>
+                    <div>
+                      <p className="font-medium text-foreground">Completed</p>
+                      <p>{formatDateTime(detail.completedAt)}</p>
+                    </div>
+                    <div>
+                      <p className="font-medium text-foreground">Tool Calls</p>
+                      <p>
+                        {detail.usage
+                          ? `${detail.usage.toolCallsExecuted} ok / ${detail.usage.toolCallsRejected} rejected / ${detail.usage.duplicateToolCallsSkipped} dup`
+                          : "Pending"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-medium text-foreground">Termination</p>
+                      <p>{detail.terminationReason ?? (isDetailActive ? "In progress" : "None")}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-medium text-foreground">Completed</p>
-                    <p>{formatDateTime(detail.completedAt)}</p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">Tool Calls</p>
-                    <p>
-                      {detail.usage
-                        ? `${detail.usage.toolCallsExecuted} ok / ${detail.usage.toolCallsRejected} rejected`
-                        : "Pending"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">Termination</p>
-                    <p>{detail.terminationReason ?? (isDetailActive ? "In progress" : "None")}</p>
+
+                  {/* 5-Role Provider Attribution */}
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <p className="mb-2 font-medium text-foreground">Provider Attribution</p>
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wide">Configured</p>
+                        <p className="font-medium text-foreground">
+                          {formatProviderName(detail.configuredProvider, detail.model)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wide">Available</p>
+                        <p className="font-medium text-foreground">
+                          {statusQuery.data
+                            ? `${statusQuery.data.configuredProvider} (${statusQuery.data.providerAvailability})`
+                            : "Not checked"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wide">Execution</p>
+                        <p className="font-medium text-foreground">{executionProviderLabel}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wide">Authoritative Report</p>
+                        <p className="font-medium text-foreground">{authoritativeProviderLabel}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wide">Fallback</p>
+                        <p className="font-medium text-foreground">{fallbackProviderLabel}</p>
+                      </div>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
+
+              {/* Fallback & Validation Diagnostics Callout */}
+              {detail.fallbackUsed ? (
+                <Card className="border-warning/40 bg-warning/5">
+                  <CardContent className="space-y-2 p-4 text-xs">
+                    <div className="flex items-center gap-2 font-medium text-foreground">
+                      <AlertTriangle
+                        className="size-4 shrink-0 text-warning-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Deterministic fallback synthesized the authoritative report (reason:{" "}
+                        <code>{detail.fallbackReason ?? "fallback"}</code>).
+                      </span>
+                    </div>
+                    {detail.report?.validationDiagnostics ? (
+                      <div className="space-y-1 pl-6 text-muted-foreground">
+                        <p>
+                          Validation code:{" "}
+                          <code>{detail.report.validationDiagnostics.reasonCode}</code>
+                        </p>
+                        {detail.report.validationDiagnostics.rejectedClaims.length > 0 ? (
+                          <p>
+                            Rejected claims:{" "}
+                            <code>
+                              {detail.report.validationDiagnostics.rejectedClaims.join(", ")}
+                            </code>
+                          </p>
+                        ) : null}
+                        {detail.report.validationDiagnostics.rejectedEvidenceRefs.length > 0 ? (
+                          <p>
+                            Rejected evidence refs:{" "}
+                            <code>
+                              {detail.report.validationDiagnostics.rejectedEvidenceRefs.join(", ")}
+                            </code>
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              ) : null}
+
+              {/* Prohibited Operations Boundary Notice */}
+              {detail.report?.prohibitedCategories &&
+              detail.report.prohibitedCategories.length > 0 ? (
+                <Card className="border-destructive/30 bg-destructive/5">
+                  <CardContent className="flex items-start gap-3 p-4 text-xs text-destructive">
+                    <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">Read-Only Security Boundary Enforced</p>
+                      <p>
+                        Prohibited action categories rejected:{" "}
+                        <code>{detail.report.prohibitedCategories.join(", ")}</code>.
+                      </p>
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : null}
 
               {/* Non-report terminal banners */}
               {detail.status === "cancelled" ? (
@@ -640,38 +818,75 @@ export function OperationsConsolePage() {
                       </section>
                     ) : null}
 
-                    <section className="space-y-2">
-                      <h4 className="font-semibold">
-                        Recommended Human-Operated Actions &amp; Runbooks
-                      </h4>
-                      <div className="space-y-2">
-                        {detail.report.recommendedActions.map((action) => (
-                          <div key={action.actionId} className="rounded-lg border p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium">{action.title}</span>
-                              <Badge variant="outline">Human-operated only</Badge>
-                            </div>
-                            <p className="mt-1 text-xs text-muted-foreground">{action.guidance}</p>
-                            {action.runbookId ? (
-                              <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-primary">
-                                <BookOpen className="size-3.5" aria-hidden="true" />
-                                <span>Runbook: {action.runbookId}</span>
+                    {detail.report.recommendedActions.length > 0 ||
+                    retrievedRunbooks.length > 0 ||
+                    referencedOnlyRunbooks.length > 0 ? (
+                      <section className="space-y-2">
+                        <h4 className="font-semibold">
+                          Recommended Human-Operated Actions &amp; Runbooks
+                        </h4>
+                        <div className="space-y-2">
+                          {detail.report.recommendedActions.map((action) => (
+                            <div key={action.actionId} className="rounded-lg border p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium">{action.title}</span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge variant="secondary">
+                                    {action.kind === "monitoring"
+                                      ? "Routine monitoring"
+                                      : "Remediation"}
+                                  </Badge>
+                                  <Badge variant="outline">Human-operated only</Badge>
+                                </div>
                               </div>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                      {detail.report.relevantRunbooks.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          <span className="text-xs text-muted-foreground">Relevant runbooks:</span>
-                          {detail.report.relevantRunbooks.map((rb) => (
-                            <Badge key={rb} variant="secondary" className="font-mono text-[11px]">
-                              {rb}
-                            </Badge>
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                {action.guidance}
+                              </p>
+                              {action.runbookId ? (
+                                <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-primary">
+                                  <BookOpen className="size-3.5" aria-hidden="true" />
+                                  <span>Runbook: {action.runbookId}</span>
+                                </div>
+                              ) : null}
+                            </div>
                           ))}
                         </div>
-                      ) : null}
-                    </section>
+
+                        {retrievedRunbooks.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-xs text-muted-foreground">
+                              Retrieved via get_runbook:
+                            </span>
+                            {retrievedRunbooks.map((rb) => (
+                              <Badge
+                                key={`ret-${rb}`}
+                                variant="outline"
+                                className="border-primary/40 font-mono text-[11px] text-primary"
+                              >
+                                {rb}
+                              </Badge>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {referencedOnlyRunbooks.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-xs text-muted-foreground">
+                              Registered runbook references:
+                            </span>
+                            {referencedOnlyRunbooks.map((rb) => (
+                              <Badge
+                                key={`ref-${rb}`}
+                                variant="secondary"
+                                className="font-mono text-[11px]"
+                              >
+                                {rb}
+                              </Badge>
+                            ))}
+                          </div>
+                        ) : null}
+                      </section>
+                    ) : null}
 
                     {detail.report.modelNote ? (
                       <section className="rounded-lg border border-dashed bg-muted/20 p-3">
@@ -696,11 +911,21 @@ export function OperationsConsolePage() {
                     Auditable Execution Trace ({detail.trace.length} steps)
                   </CardTitle>
                   <CardDescription>
-                    Observable provider turns, validated tool calls, rejections, and remaining
-                    execution budget.
+                    Observable planner/provider turns, bounded batch tool calls, rejections, and
+                    remaining execution budget.
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-3">
+                  {detail.traceTruncated ? (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+                    >
+                      Execution trace reached persistence bounds; omitted steps are explicitly noted
+                      in the terminal trace entry.
+                    </div>
+                  ) : null}
+
                   {detail.trace.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       {isDetailActive
@@ -715,6 +940,9 @@ export function OperationsConsolePage() {
                             <div className="flex flex-wrap items-center gap-2">
                               <Badge variant="outline">Step {step.stepNumber}</Badge>
                               <Badge variant="secondary">{step.kind}</Badge>
+                              {step.batchIndex !== undefined ? (
+                                <Badge variant="outline">Batch {step.batchIndex}</Badge>
+                              ) : null}
                               {step.toolName ? (
                                 <code className="font-mono font-semibold text-foreground">
                                   {step.toolName}
@@ -725,11 +953,18 @@ export function OperationsConsolePage() {
                                 className={cn(
                                   step.outcome === "ok"
                                     ? "border-success/30 text-success"
-                                    : "border-warning/40 text-warning-foreground",
+                                    : step.outcome === "cancelled" || step.outcome === "deferred"
+                                      ? "border-muted text-muted-foreground"
+                                      : "border-warning/40 text-warning-foreground",
                                 )}
                               >
                                 {step.outcome}
                               </Badge>
+                              {step.errorCode ? (
+                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                  {step.errorCode}
+                                </code>
+                              ) : null}
                             </div>
                             <span className="text-muted-foreground">
                               iter {step.iteration} · {step.durationMs}ms · left:{" "}
@@ -737,6 +972,17 @@ export function OperationsConsolePage() {
                             </span>
                           </div>
                           <p className="mt-1.5 break-words text-foreground">{step.message}</p>
+                          {step.rejectedClaims && step.rejectedClaims.length > 0 ? (
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                              Rejected claims: <code>{step.rejectedClaims.join(", ")}</code>
+                            </p>
+                          ) : null}
+                          {step.rejectedEvidenceRefs && step.rejectedEvidenceRefs.length > 0 ? (
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                              Rejected evidence refs:{" "}
+                              <code>{step.rejectedEvidenceRefs.join(", ")}</code>
+                            </p>
+                          ) : null}
                           {step.evidenceIds.length > 0 ? (
                             <div className="mt-1.5 flex flex-wrap gap-1">
                               {step.evidenceIds.map((evId) => (
@@ -768,7 +1014,16 @@ export function OperationsConsolePage() {
                     tools.
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-3">
+                  {detail.evidenceTruncated ? (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+                    >
+                      Persisted evidence list was capped at storage bounds.
+                    </div>
+                  ) : null}
+
                   {detail.evidence.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       No operational evidence collected yet.
@@ -787,9 +1042,11 @@ export function OperationsConsolePage() {
                             Collected: {formatDateTime(ev.collectedAt)} · {ev.freshness}
                           </p>
                           {ev.limitations.length > 0 ? (
-                            <p className="mt-1 text-[11px] text-muted-foreground">
-                              Limit: {ev.limitations[0]}
-                            </p>
+                            <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+                              {ev.limitations.map((lim, idx) => (
+                                <li key={idx}>Limit: {lim}</li>
+                              ))}
+                            </ul>
                           ) : null}
                         </div>
                       ))}
@@ -847,7 +1104,7 @@ export function OperationsConsolePage() {
                         {item.status}
                       </Badge>
                       <span className="text-[11px] text-muted-foreground">
-                        {item.isLlmGenerated ? "LLM" : item.fallbackUsed ? "Fallback" : "Rules"}
+                        {historySourceBadge(item)}
                       </span>
                     </div>
                     <p className="mt-1.5 line-clamp-2 text-xs font-medium text-foreground">

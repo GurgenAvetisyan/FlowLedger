@@ -691,4 +691,13 @@ export class DrizzlePaymentLinkRepository implements PaymentLinkRepository {
         )
       : undefined;
   }
+
+  async findCheckoutSessionIdByToken(token: string): Promise<string | undefined> {
+    const [row] = await this.database
+      .select({ id: checkoutSessions.id })
+      .from(checkoutSessions)
+      .where(eq(checkoutSessions.publicToken, token))
+      .limit(1);
+    return row?.id;
+  }
 }

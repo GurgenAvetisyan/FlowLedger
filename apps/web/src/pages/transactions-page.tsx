@@ -9,6 +9,11 @@ import { ChevronLeft, ChevronRight, RefreshCw, Search, SlidersHorizontal } from 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useWorkspace } from "@/components/layout/app-shell";
+import {
+  formatUtcDate,
+  PaymentDetailDialog,
+  paymentMethodLabels,
+} from "@/components/payments/payment-detail-dialog";
 import { CurrencyDisplay, PageHeader, PaymentStatusBadge } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,187 +26,13 @@ import {
 } from "@/components/ui/data";
 import { Card, CardContent, Skeleton } from "@/components/ui/display";
 import { Input, Label } from "@/components/ui/form";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlays";
 import { paymentQueryKeys, paymentsApi } from "@/lib/api-client";
 import { authenticatedRequest } from "@/lib/authenticated-request";
 
-const methodLabels: Record<PaymentMethod, string> = {
-  card: "Card",
-  bank_transfer: "Bank transfer",
-  crypto: "Crypto",
-  unselected: "Not selected",
-};
+const methodLabels = paymentMethodLabels;
 const statuses: PaymentStatus[] = ["pending", "processing", "succeeded", "failed", "expired"];
 const methods = Object.keys(methodLabels) as PaymentMethod[];
-
-function utcDate(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
-}
-
-function TransactionDetails({
-  merchantId,
-  payment,
-  onClose,
-}: {
-  merchantId: string;
-  payment: PaymentSummary | undefined;
-  onClose: () => void;
-}) {
-  const queryClient = useQueryClient();
-  const paymentId = payment?.id ?? "";
-  const detail = useQuery({
-    queryKey: paymentQueryKeys.detail(merchantId, paymentId),
-    queryFn: () =>
-      authenticatedRequest(queryClient, () => paymentsApi.detail(merchantId, paymentId)),
-    enabled: Boolean(paymentId),
-  });
-  const events = useQuery({
-    queryKey: paymentQueryKeys.events(merchantId, paymentId),
-    queryFn: () =>
-      authenticatedRequest(queryClient, () => paymentsApi.events(merchantId, paymentId)),
-    enabled: Boolean(paymentId),
-  });
-  const value = detail.data;
-  return (
-    <Dialog open={Boolean(payment)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl">
-        <DialogTitle className="pr-10 text-xl">Payment details</DialogTitle>
-        <DialogDescription>Sandbox payment and status history in UTC.</DialogDescription>
-        {detail.isPending ? (
-          <div className="mt-6 space-y-3">
-            <Skeleton className="h-20" />
-            <Skeleton className="h-32" />
-          </div>
-        ) : detail.isError || !value ? (
-          <p role="alert" className="mt-6 text-sm text-destructive">
-            Payment details could not be loaded.
-          </p>
-        ) : (
-          <div className="mt-6 space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="font-mono text-sm">{value.reference}</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {value.customerName ?? "No customer name"}
-                </p>
-              </div>
-              <PaymentStatusBadge status={value.status} />
-            </div>
-            <dl className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
-              {[
-                [
-                  "Amount",
-                  <CurrencyDisplay amountMinor={value.amountMinor} currency={value.currency} />,
-                ],
-                [
-                  "Processing fee",
-                  value.feeStatus === "not_applicable" ? (
-                    <span className="text-muted-foreground">Not applicable</span>
-                  ) : value.feeMinor === null || value.feeStatus === "pending" ? (
-                    <span className="text-muted-foreground">Pending reconciliation</span>
-                  ) : (
-                    <CurrencyDisplay amountMinor={value.feeMinor} currency={value.currency} />
-                  ),
-                ],
-                [
-                  "Net amount",
-                  value.feeStatus === "not_applicable" ? (
-                    <CurrencyDisplay amountMinor={value.amountMinor} currency={value.currency} />
-                  ) : value.netAmountMinor === null || value.feeStatus === "pending" ? (
-                    <span className="text-muted-foreground">Pending reconciliation</span>
-                  ) : (
-                    <CurrencyDisplay amountMinor={value.netAmountMinor} currency={value.currency} />
-                  ),
-                ],
-                ["Method", methodLabels[value.paymentMethod]],
-                [
-                  "Provider",
-                  value.provider === "local_simulator"
-                    ? "Local simulator (fictional)"
-                    : value.provider === "stripe_test"
-                      ? "Stripe test mode"
-                      : value.provider === "local_crypto"
-                        ? "Local crypto (mUSDC)"
-                        : value.provider,
-                ],
-                ["Customer email", value.customerEmail ?? "Not provided"],
-                ["Created", utcDate(value.createdAt)],
-                ["Completed", value.succeededAt ? utcDate(value.succeededAt) : "Not completed"],
-                ...(value.crypto
-                  ? ([
-                      ["Network", value.crypto.networkName],
-                      ["Chain ID", value.crypto.chainId],
-                      ["Token", `${value.crypto.amountTokenDisplay} ${value.crypto.tokenSymbol}`],
-                      [
-                        "Confirmations",
-                        `${value.crypto.confirmationsObserved}/${value.crypto.requiredConfirmations}`,
-                      ],
-                      [
-                        "Chain status",
-                        value.crypto.confirmationState?.replaceAll("_", " ") ?? "No evidence yet",
-                      ],
-                      [
-                        "Investigation required",
-                        value.crypto.confirmationState === "investigation_required" ? "Yes" : "No",
-                      ],
-                      ["Transaction hash", value.crypto.txHash ?? "Not observed"],
-                      [
-                        "Evidence observed",
-                        value.crypto.observedAt ? utcDate(value.crypto.observedAt) : "Not observed",
-                      ],
-                      [
-                        "Evidence confirmed",
-                        value.crypto.confirmedAt
-                          ? utcDate(value.crypto.confirmedAt)
-                          : "Not confirmed",
-                      ],
-                      ...(value.crypto.diagnosticCode
-                        ? ([["Investigation code", value.crypto.diagnosticCode]] as const)
-                        : []),
-                    ] as const)
-                  : []),
-              ].map(([label, content]) => (
-                <div key={String(label)}>
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 break-words text-sm font-medium">{content}</dd>
-                </div>
-              ))}
-            </dl>
-            <section aria-labelledby="payment-history-heading">
-              <h3 id="payment-history-heading" className="font-semibold">
-                Status history
-              </h3>
-              {events.isError ? (
-                <p role="alert" className="mt-3 text-sm text-destructive">
-                  Payment history could not be loaded.
-                </p>
-              ) : (
-                <ol className="mt-3 space-y-3 border-l pl-5">
-                  {(events.data ?? []).map((event) => (
-                    <li key={event.id} className="relative text-sm">
-                      <span
-                        className="absolute -left-[1.55rem] top-1 size-2 rounded-full bg-primary"
-                        aria-hidden="true"
-                      />
-                      <p className="font-medium">{event.newStatus.replace("_", " ")}</p>
-                      <time className="text-xs text-muted-foreground">
-                        {utcDate(event.createdAt)}
-                      </time>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
+const utcDate = formatUtcDate;
 
 export function TransactionsPage() {
   const { membership } = useWorkspace();
@@ -499,9 +330,9 @@ export function TransactionsPage() {
           </nav>
         </>
       )}
-      <TransactionDetails
+      <PaymentDetailDialog
         merchantId={merchantId}
-        payment={selected}
+        paymentId={selected?.id}
         onClose={() => setSelected(undefined)}
       />
     </div>

@@ -824,4 +824,46 @@ describe("background jobs real infrastructure", () => {
       await workerConnection.quit();
     }
   });
+
+  it("reconciles simulator payments even after earlier unpaid sweeps", async () => {
+    const { simulator, repository, handlers } = createHandlers();
+    const tenant = await createLinkTenant();
+    const created = await repository.initiateCheckout(tenant.token, {
+      idempotencyKey: randomUUID(),
+      requestFingerprint: checkoutRequestFingerprint(null),
+      customerEmail: null,
+    });
+    if (created.outcome !== "created") throw new Error("expected created checkout");
+    const providerSessionId = new URL(created.value.redirectUrl!).pathname.split("/").at(-1)!;
+    const checkout = (
+      await pool.query<{ id: string; payment_id: string }>(
+        "select id, payment_id from checkout_sessions where merchant_id = $1 order by created_at desc limit 1",
+        [tenant.merchantId],
+      )
+    ).rows[0]!;
+
+    // Reconcile while session is still open/unpaid.
+    await handlers.process({
+      id: "unpaid-first",
+      name: JOB_NAMES.paymentReconcile,
+      data: { checkoutSessionId: checkout.id },
+      attemptsMade: 0,
+    } as never);
+
+    await simulator.applyScenario(providerSessionId, "succeed");
+
+    // Subsequent reconciliation must transition the pending payment to succeeded.
+    await handlers.process({
+      id: "paid-second",
+      name: JOB_NAMES.paymentReconcile,
+      data: { checkoutSessionId: checkout.id },
+      attemptsMade: 0,
+    } as never);
+
+    const payment = await pool.query<{ status: string }>(
+      "select status from payments where id = $1",
+      [checkout.payment_id],
+    );
+    expect(payment.rows[0]?.status).toBe("succeeded");
+  });
 });

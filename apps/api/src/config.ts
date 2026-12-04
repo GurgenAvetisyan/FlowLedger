@@ -183,6 +183,7 @@ const envSchema = z
     JOB_REMOVE_ON_FAIL: z.coerce.number().int().min(10).max(5_000).default(500),
     JOB_LOCK_DURATION_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
     JOB_STALLED_INTERVAL_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
+    JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED: booleanFlag(false),
     INSIGHTS_PROVIDER: z.enum(["rules", "ollama", "openai_compatible"]).default("rules"),
     INSIGHTS_CACHE_TTL_SECONDS: z.coerce.number().int().min(10).max(3_600).default(300),
     INSIGHTS_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
@@ -241,7 +242,12 @@ const envSchema = z
       .default(60_000),
     OPERATIONS_AGENT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(500).default(20),
     OPERATIONS_AGENT_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
-    APP_BUILD_COMMIT: optionalString(z.string().trim().min(4).max(64)),
+    APP_BUILD_COMMIT: optionalString(
+      z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9._-]{4,64}$/, "APP_BUILD_COMMIT must be a valid revision identifier"),
+    ),
     APP_DEPLOYED_AT: optionalString(z.string().datetime({ offset: true })),
     OLLAMA_BASE_URL: optionalString(ollamaEndpointUrl("OLLAMA_BASE_URL")),
     OLLAMA_MODEL: optionalString(z.string().trim().min(1).max(120)),

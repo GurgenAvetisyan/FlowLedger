@@ -73,6 +73,7 @@ services:
       JOB_FEE_SYNC_EVERY_MS: ${JOB_FEE_SYNC_EVERY_MS:-300000}
       JOB_REMOVE_ON_COMPLETE: ${JOB_REMOVE_ON_COMPLETE:-100}
       JOB_REMOVE_ON_FAIL: ${JOB_REMOVE_ON_FAIL:-500}
+      JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED: ${JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED:-false}
       INSIGHTS_PROVIDER: ${INSIGHTS_PROVIDER:-rules}
       INSIGHTS_CACHE_TTL_SECONDS: ${INSIGHTS_CACHE_TTL_SECONDS:-300}
       INSIGHTS_REQUEST_TIMEOUT_MS: ${INSIGHTS_REQUEST_TIMEOUT_MS:-30000}
@@ -169,6 +170,7 @@ services:
       JOB_FEE_SYNC_EVERY_MS: ${JOB_FEE_SYNC_EVERY_MS:-300000}
       JOB_REMOVE_ON_COMPLETE: ${JOB_REMOVE_ON_COMPLETE:-100}
       JOB_REMOVE_ON_FAIL: ${JOB_REMOVE_ON_FAIL:-500}
+      JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED: ${JOB_MULTI_PROVIDER_RECONCILIATION_ENABLED:-false}
       INSIGHTS_PROVIDER: ${INSIGHTS_PROVIDER:-rules}
       INSIGHTS_CACHE_TTL_SECONDS: ${INSIGHTS_CACHE_TTL_SECONDS:-300}
       INSIGHTS_REQUEST_TIMEOUT_MS: ${INSIGHTS_REQUEST_TIMEOUT_MS:-30000}
@@ -231,7 +233,11 @@ services:
       retries: 10
       start_period: 20s
     stop_grace_period: 20s
-    networks: [internal]
+    # Local development attaches `edge` (with zero published ports) so the worker can reach
+    # host-loopback Ollama via host.docker.internal:11434 when running on Docker Desktop.
+    # Production deployments should keep workers on a private subnet with deny-by-default egress
+    # and use a dedicated internal inference network or allowlisted egress policy (see docs/security.md).
+    networks: [edge, internal]
     init: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

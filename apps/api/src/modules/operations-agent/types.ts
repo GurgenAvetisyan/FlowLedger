@@ -121,6 +121,30 @@ export type AgentProviderTurnResult =
       providerOutcome: string;
     };
 
+export type OperationsProviderErrorCode =
+  | "provider_request_timeout"
+  | "investigation_deadline_exceeded"
+  | "operator_cancelled"
+  | "worker_shutdown"
+  | "provider_http_error"
+  | "provider_network_error"
+  | "provider_malformed_response"
+  | "provider_response_too_large";
+
+export class OperationsProviderError extends Error {
+  readonly code: OperationsProviderErrorCode;
+  readonly httpStatus?: number;
+
+  constructor(code: OperationsProviderErrorCode, message: string, httpStatus?: number) {
+    super(message);
+    this.name = "OperationsProviderError";
+    this.code = code;
+    if (httpStatus !== undefined) {
+      this.httpStatus = httpStatus;
+    }
+  }
+}
+
 export interface OperationsAgentProvider {
   readonly mode: OperationsProviderMode;
   readonly model: string | null;
@@ -131,6 +155,7 @@ export interface OperationsAgentProvider {
     signal: AbortSignal;
     iteration: number;
     maxResponseBytes: number;
+    responseSchema?: Record<string, unknown>;
   }): Promise<AgentProviderTurnResult>;
   checkAvailability?(
     signal: AbortSignal,
@@ -210,7 +235,7 @@ export interface OperationsRepository {
     claimToken: string;
     status: InvestigationStatus;
     terminationReason: InvestigationTerminationReason;
-    authoritativeProvider: OperationsProviderMode;
+    authoritativeProvider: OperationsProviderMode | null;
     model: string | null;
     isLlmGenerated: boolean;
     fallbackUsed: boolean;

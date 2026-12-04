@@ -541,4 +541,324 @@ describe("OperationsConsolePage & operator-only navigation", () => {
     });
     expect(queryClient.getQueryData(["operations", "status"])).toBeUndefined();
   });
+
+  it("displays active LLM execution attribution (never Rules) while Ollama investigation is running", async () => {
+    const runningOllamaInv = makeInvestigation({
+      id: "44444444-4444-4444-8444-444444444444",
+      status: "running",
+      terminationReason: null,
+      configuredProvider: "ollama",
+      authoritativeProvider: null,
+      executionProvider: "ollama",
+      model: "qwen2.5:7b",
+      isLlmGenerated: false,
+      fallbackUsed: false,
+      fallbackReason: null,
+      report: null,
+      evidence: [],
+      trace: [],
+      title: null,
+      systemHealthAssessment: null,
+      completedAt: null,
+      usage: null,
+    });
+
+    const ollamaStatus: OperationsStatusResponse = {
+      ...SAMPLE_STATUS,
+      configuredProvider: "ollama",
+      model: "qwen2.5:7b",
+      providerAvailability: "available",
+      executionModeLabel: "Local Ollama tool-calling agent (qwen2.5:7b)",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/health") {
+        return new Response(JSON.stringify({ status: "ok", version: "0.1.0" }), { status: 200 });
+      }
+      if (url === "/api/v1/operations/status") {
+        return new Response(JSON.stringify(ollamaStatus), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/operations/investigations?")) {
+        return new Response(
+          JSON.stringify({ items: [toSummary(runningOllamaInv)], limit: 15, offset: 0, total: 1 }),
+          { status: 200 },
+        );
+      }
+      if (url === `/api/v1/operations/investigations/${runningOllamaInv.id}`) {
+        return new Response(JSON.stringify(runningOllamaInv), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithShell(makeSession(true));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Executing: LLM \(ollama · qwen2.5:7b\)/)).toBeInTheDocument();
+    });
+    expect(screen.getByText("LLM (active)")).toBeInTheDocument();
+    expect(screen.queryByText("Deterministic rules (no LLM)")).not.toBeInTheDocument();
+    expect(screen.getByText("Provider Attribution")).toBeInTheDocument();
+    expect(screen.getByText("Pending finalization")).toBeInTheDocument();
+  });
+
+  it("renders validation diagnostics, retrieved vs referenced runbooks, remediation/monitoring badges, policy refusal, and trace truncation", async () => {
+    const richFallbackInv = makeInvestigation({
+      id: "55555555-5555-4555-8555-555555555555",
+      status: "completed_with_fallback",
+      terminationReason: "fallback_after_validation_error",
+      configuredProvider: "ollama",
+      authoritativeProvider: "rules",
+      executionProvider: "ollama",
+      model: "qwen2.5:7b",
+      isLlmGenerated: false,
+      fallbackUsed: true,
+      fallbackReason: "unsupported_operational_claim",
+      traceTruncated: true,
+      report: {
+        ...makeInvestigation().report!,
+        completionStatus: "completed_with_fallback",
+        terminationReason: "fallback_after_validation_error",
+        authoritativeProvider: "rules",
+        isLlmGenerated: false,
+        fallbackUsed: true,
+        fallbackReason: "unsupported_operational_claim",
+        relevantRunbooks: ["payment_reconciliation_backlog", "stale_worker_health"],
+        retrievedRunbooks: ["stale_worker_health"],
+        prohibitedCategories: ["payment_state_mutation"],
+        validationDiagnostics: {
+          reasonCode: "unsupported_operational_claim",
+          rejectedClaims: ["redis_unavailable"],
+          rejectedEvidenceRefs: ["ev_fake_99"],
+        },
+        recommendedActions: [
+          {
+            actionId: "review_payment_reconciliation_backlog",
+            title: "Review payment reconciliation backlog and worker throughput",
+            guidance: "Inspect worker container status and queue metrics.",
+            runbookId: "payment_reconciliation_backlog",
+            kind: "remediation",
+            humanOperatedOnly: true,
+          },
+          {
+            actionId: "collect_additional_operational_evidence",
+            title: "Collect additional infrastructure and application telemetry",
+            guidance: "Inspect missing host metrics.",
+            runbookId: null,
+            kind: "monitoring",
+            humanOperatedOnly: true,
+          },
+        ],
+      },
+      trace: [
+        {
+          stepNumber: 1,
+          iteration: 1,
+          kind: "validation_rejected",
+          toolName: null,
+          sanitizedArgs: null,
+          startedAt: "2026-12-02T12:00:04.000Z",
+          endedAt: "2026-12-02T12:00:04.000Z",
+          durationMs: 0,
+          outcome: "rejected",
+          evidenceIds: [],
+          errorCode: "unsupported_operational_claim",
+          providerOutcome: "report_validation_failed",
+          remainingIterations: 5,
+          remainingToolCalls: 6,
+          terminationReason: null,
+          rejectedClaims: ["redis_unavailable"],
+          rejectedEvidenceRefs: ["ev_fake_99"],
+          message: "Final model report rejected by claim/evidence validator.",
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/health") {
+        return new Response(JSON.stringify({ status: "ok", version: "0.1.0" }), { status: 200 });
+      }
+      if (url === "/api/v1/operations/status") {
+        return new Response(JSON.stringify(SAMPLE_STATUS), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/operations/investigations?")) {
+        return new Response(
+          JSON.stringify({ items: [toSummary(richFallbackInv)], limit: 15, offset: 0, total: 1 }),
+          { status: 200 },
+        );
+      }
+      if (url === `/api/v1/operations/investigations/${richFallbackInv.id}`) {
+        return new Response(JSON.stringify(richFallbackInv), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithShell(makeSession(true));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Deterministic fallback \(from ollama\)/)).toBeInTheDocument();
+    });
+    expect(screen.getByText("Read-Only Security Boundary Enforced")).toBeInTheDocument();
+    expect(screen.getByText("payment_state_mutation")).toBeInTheDocument();
+    expect(screen.getByText("Retrieved via get_runbook:")).toBeInTheDocument();
+    expect(screen.getByText("Registered runbook references:")).toBeInTheDocument();
+    expect(screen.getByText("Remediation")).toBeInTheDocument();
+    expect(screen.getByText("Routine monitoring")).toBeInTheDocument();
+    expect(screen.getByText(/Execution trace reached persistence bounds/)).toBeInTheDocument();
+    expect(screen.getAllByText("redis_unavailable").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("ev_fake_99").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("displays 'None — no report generated' as Authoritative Report Provider for terminal investigations without reports (OPS-18)", async () => {
+    const cancelledNoReport = makeInvestigation({
+      id: "66666666-6666-4666-8666-666666666666",
+      status: "cancelled",
+      terminationReason: "cancelled",
+      configuredProvider: "ollama",
+      authoritativeProvider: "ollama",
+      executionProvider: "ollama",
+      model: "qwen2.5:7b",
+      isLlmGenerated: false,
+      fallbackUsed: false,
+      fallbackReason: null,
+      report: null,
+      title: null,
+      systemHealthAssessment: null,
+      evidence: [],
+      trace: [
+        {
+          stepNumber: 1,
+          iteration: 1,
+          kind: "provider_turn",
+          toolName: null,
+          sanitizedArgs: null,
+          startedAt: "2026-12-02T12:00:01.000Z",
+          endedAt: "2026-12-02T12:00:02.000Z",
+          durationMs: 1_000,
+          outcome: "cancelled",
+          evidenceIds: [],
+          errorCode: "operator_cancelled",
+          providerOutcome: "interrupted_by_cancellation",
+          remainingIterations: 5,
+          remainingToolCalls: 8,
+          terminationReason: "cancelled",
+          message: "LLM provider turn interrupted after 1000ms (operator_cancelled).",
+        },
+        {
+          stepNumber: 2,
+          iteration: 1,
+          kind: "lifecycle",
+          toolName: null,
+          sanitizedArgs: null,
+          startedAt: "2026-12-02T12:00:02.000Z",
+          endedAt: "2026-12-02T12:00:02.000Z",
+          durationMs: 0,
+          outcome: "cancelled",
+          evidenceIds: [],
+          errorCode: "cancelled",
+          providerOutcome: null,
+          remainingIterations: 5,
+          remainingToolCalls: 8,
+          terminationReason: "cancelled",
+          message: "Investigation was cancelled during provider request.",
+        },
+      ],
+    });
+
+    const timedOutNoReport = makeInvestigation({
+      id: "77777777-7777-4777-8777-777777777777",
+      question: "Zero-evidence deadline timeout check.",
+      status: "timed_out",
+      terminationReason: "timed_out",
+      configuredProvider: "ollama",
+      authoritativeProvider: null,
+      executionProvider: "ollama",
+      model: "qwen2.5:7b",
+      isLlmGenerated: false,
+      fallbackUsed: false,
+      fallbackReason: null,
+      report: null,
+      title: null,
+      systemHealthAssessment: null,
+      evidence: [],
+      trace: [],
+    });
+
+    const failedNoReport = makeInvestigation({
+      id: "88888888-8888-4888-8888-888888888888",
+      question: "Failed enqueue or revoked operator check.",
+      status: "failed",
+      terminationReason: "provider_unavailable",
+      configuredProvider: "ollama",
+      authoritativeProvider: null,
+      executionProvider: "ollama",
+      model: "qwen2.5:7b",
+      isLlmGenerated: false,
+      fallbackUsed: false,
+      fallbackReason: "limiter_unavailable",
+      report: null,
+      title: null,
+      systemHealthAssessment: null,
+      evidence: [],
+      trace: [],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/health") {
+        return new Response(JSON.stringify({ status: "ok", version: "0.1.0" }), { status: 200 });
+      }
+      if (url === "/api/v1/operations/status") {
+        return new Response(JSON.stringify(SAMPLE_STATUS), { status: 200 });
+      }
+      if (url.startsWith("/api/v1/operations/investigations?")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              toSummary(cancelledNoReport),
+              toSummary(timedOutNoReport),
+              toSummary(failedNoReport),
+            ],
+            limit: 15,
+            offset: 0,
+            total: 3,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === `/api/v1/operations/investigations/${cancelledNoReport.id}`) {
+        return new Response(JSON.stringify(cancelledNoReport), { status: 200 });
+      }
+      if (url === `/api/v1/operations/investigations/${timedOutNoReport.id}`) {
+        return new Response(JSON.stringify(timedOutNoReport), { status: 200 });
+      }
+      if (url === `/api/v1/operations/investigations/${failedNoReport.id}`) {
+        return new Response(JSON.stringify(failedNoReport), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithShell(makeSession(true));
+
+    await waitFor(() => {
+      expect(screen.getByText("None — no report generated")).toBeInTheDocument();
+    });
+    expect(screen.getByText("ollama (cancelled)")).toBeInTheDocument();
+    expect(screen.getByText("ollama (timed_out)")).toBeInTheDocument();
+    expect(screen.getByText("ollama (failed)")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Zero-evidence deadline timeout check."));
+    await waitFor(() => {
+      expect(screen.getByText("None — no report generated")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByText("Failed enqueue or revoked operator check."));
+    await waitFor(() => {
+      expect(screen.getByText("None — no report generated")).toBeInTheDocument();
+    });
+  });
 });

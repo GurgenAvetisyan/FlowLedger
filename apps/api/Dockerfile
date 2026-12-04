@@ -16,7 +16,11 @@ COPY apps/api ./apps/api
 RUN pnpm --filter @flowledger/shared build
 
 FROM base AS development
-ENV NODE_ENV=development
+ARG APP_BUILD_COMMIT=""
+ARG APP_DEPLOYED_AT=""
+ENV NODE_ENV=development \
+    APP_BUILD_COMMIT=${APP_BUILD_COMMIT} \
+    APP_DEPLOYED_AT=${APP_DEPLOYED_AT}
 RUN chown -R node:node /workspace
 USER node
 CMD ["pnpm", "--parallel", "--filter", "@flowledger/shared", "--filter", "@flowledger/api", "dev"]
@@ -31,8 +35,12 @@ RUN pnpm --filter @flowledger/api build
 RUN pnpm --filter @flowledger/api deploy --prod --legacy /prod/api
 
 FROM node:24.22.3-alpine3.24 AS production
+ARG APP_BUILD_COMMIT=""
+ARG APP_DEPLOYED_AT=""
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    APP_BUILD_COMMIT=${APP_BUILD_COMMIT} \
+    APP_DEPLOYED_AT=${APP_DEPLOYED_AT}
 # Apply Alpine security fixes published after the pinned base image was built.
 # Reproducibility note: apk upgrade resolves current Alpine 3.24 patch versions at build time;
 # replace this with an updated digest-pinned Node/Alpine base image once upstream publishes patched layers.
