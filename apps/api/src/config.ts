@@ -265,6 +265,16 @@ const envSchema = z
           );
         }, "PUBLIC_APP_URL must be an HTTP(S) origin without a path"),
     ),
+    OBSERVABILITY_ENABLED: booleanFlag(false),
+    METRICS_HOST: z
+      .string()
+      .default("0.0.0.0")
+      .refine((value) => value.length > 0 && value.length <= 253, "METRICS_HOST is invalid"),
+    METRICS_PORT: z.coerce.number().int().positive().max(65535).default(9464),
+    OTEL_EXPORTER_OTLP_ENDPOINT: optionalString(
+      urlWithProtocol(["http:", "https:"], "OTEL_EXPORTER_OTLP_ENDPOINT"),
+    ),
+    OTEL_SERVICE_NAME: optionalString(z.string().trim().min(1).max(120)),
   })
   .transform((config) => {
     const paymentProvider =

@@ -1,3 +1,9 @@
+import {
+  recordAiRequest,
+  recordOperationsInvestigation,
+  recordOperationsTool,
+} from "../observability/index.js";
+
 export interface OperationsTelemetrySnapshot {
   investigationsCreated: number;
   investigationsCompleted: number;
@@ -28,26 +34,41 @@ export class OperationsTelemetry {
   recordCompleted(fallbackUsed: boolean): void {
     this.investigationsCompleted += 1;
     if (fallbackUsed) this.investigationsFallbacks += 1;
+    recordOperationsInvestigation({
+      outcome: fallbackUsed ? "completed_with_fallback" : "completed",
+    });
+    recordAiRequest({
+      surface: "operations",
+      provider: "operations",
+      outcome: fallbackUsed ? "fallback" : "completed",
+      durationSeconds: 0,
+      fallbackUsed,
+    });
   }
 
   recordCancelled(): void {
     this.investigationsCancelled += 1;
+    recordOperationsInvestigation({ outcome: "cancelled" });
   }
 
   recordTimedOut(): void {
     this.investigationsTimedOut += 1;
+    recordOperationsInvestigation({ outcome: "timed_out" });
   }
 
   recordFailed(): void {
     this.investigationsFailed += 1;
+    recordOperationsInvestigation({ outcome: "failed" });
   }
 
   recordToolExecuted(): void {
     this.toolCallsExecuted += 1;
+    recordOperationsTool("executed");
   }
 
   recordToolRejected(): void {
     this.toolCallsRejected += 1;
+    recordOperationsTool("rejected");
   }
 
   recordConcurrencyRejection(): void {

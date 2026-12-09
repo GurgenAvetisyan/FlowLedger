@@ -1,4 +1,5 @@
 import type { InsightsAnswerStatus, InsightsProviderMode } from "@flowledger/shared";
+import { recordAiRequest } from "../observability/index.js";
 
 export interface InsightsMetricsSnapshot {
   providerMode: InsightsProviderMode;
@@ -82,6 +83,13 @@ export class InsightsTelemetry {
     if (input.usage?.completionTokens) {
       this.completionTokensTotal += input.usage.completionTokens;
     }
+    recordAiRequest({
+      surface: "insights",
+      provider: this.providerMode,
+      outcome: input.status,
+      durationSeconds: Math.max(0, input.durationMs) / 1000,
+      fallbackUsed: input.fallbackUsed,
+    });
   }
 
   snapshot(): InsightsMetricsSnapshot {

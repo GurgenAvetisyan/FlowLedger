@@ -109,6 +109,12 @@ services:
       OPERATIONS_AGENT_WORKER_CONCURRENCY: ${OPERATIONS_AGENT_WORKER_CONCURRENCY:-1}
       APP_BUILD_COMMIT: ${APP_BUILD_COMMIT:-}
       APP_DEPLOYED_AT: ${APP_DEPLOYED_AT:-}
+      OBSERVABILITY_ENABLED: ${OBSERVABILITY_ENABLED:-false}
+      METRICS_HOST: ${METRICS_HOST:-0.0.0.0}
+      METRICS_PORT: ${API_METRICS_PORT:-9464}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: flowledger-api
+      OTEL_SERVICE_ROLE: api
       DATABASE_URL: postgresql://${POSTGRES_USER:-flowledger}:${POSTGRES_PASSWORD:-flowledger_dev}@postgres:5432/${POSTGRES_DB:-flowledger}
       REDIS_URL: redis://redis:6379
     ports:
@@ -208,6 +214,12 @@ services:
       APP_DEPLOYED_AT: ${APP_DEPLOYED_AT:-}
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
       WORKER_HEALTH_FILE: /tmp/flowledger/worker-health.json
+      OBSERVABILITY_ENABLED: ${OBSERVABILITY_ENABLED:-false}
+      METRICS_HOST: ${METRICS_HOST:-0.0.0.0}
+      METRICS_PORT: ${WORKER_METRICS_PORT:-9465}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: flowledger-worker
+      OTEL_SERVICE_ROLE: worker
       DATABASE_URL: postgresql://${POSTGRES_USER:-flowledger}:${POSTGRES_PASSWORD:-flowledger_dev}@postgres:5432/${POSTGRES_DB:-flowledger}
       REDIS_URL: redis://redis:6379
     command: ["pnpm", "--filter", "@flowledger/api", "dev:worker"]
@@ -365,11 +377,94 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.2.1
+    command:
+      [
+        "--config.file=/etc/prometheus/prometheus.yml",
+        "--storage.tsdb.path=/prometheus",
+        "--storage.tsdb.retention.time=24h",
+        "--storage.tsdb.retention.size=512MB",
+        "--web.enable-lifecycle",
+        "--web.listen-address=0.0.0.0:9090",
+      ]
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks: [internal]
+    mem_limit: 512m
+    cpus: 0.5
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:2.7.1
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    volumes:
+      - ./observability/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo_data:/var/tempo
+    networks: [internal]
+    mem_limit: 512m
+    cpus: 0.5
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ./observability/otel-collector/config.yml:/etc/otelcol/config.yml:ro
+    depends_on:
+      - tempo
+    networks: [internal]
+    mem_limit: 256m
+    cpus: 0.25
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-flowledger-local}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    ports:
+      - "${GRAFANA_HOST:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - tempo
+    networks: [edge, internal]
+    mem_limit: 512m
+    cpus: 0.5
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
   postgres_data:
   redis_data:
   anvil_data:
   ollama_data:
+  prometheus_data:
+  tempo_data:
+  grafana_data:
 
 networks:
   edge:

@@ -7,7 +7,7 @@ import { ThemeProvider } from "./providers/theme-provider";
 import { preloadRoutes } from "./test/preload-routes";
 
 const sessionId = "cs_crypto_76d2866a29b708cb3c92240471354c0b";
-const checkoutToken = "y7j2mxeDpTPVXIS1YvEovtXfDW_baY8H";
+const checkoutToken = "CCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDD";
 const txHash = "0xa6c3b30d593a288e00ee2c21266ab9bf14a002407d96165fc9eec7e95c661a23";
 const tokenAddress = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const receivingAddress = "0xAb2FeebB2C6D6094317402E1022063283aC6d502";

@@ -249,7 +249,7 @@ describe("HTTP API semantics: observational GET vs explicit POST refresh", () =>
         requiredConfirmations: 3,
         expiresAt: new Date("2026-12-05T00:00:00.000Z"),
       },
-      checkout: { publicToken: "y7j2mxeDpTPVXIS1YvEovtXfDW_baY8H" },
+      checkout: { publicToken: "CCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDD" },
       payment: { status: "pending" },
       link: { title: "Observational Invoice", description: null },
       merchant: { name: "Demo Merchant" },
@@ -296,7 +296,7 @@ describe("HTTP API semantics: observational GET vs explicit POST refresh", () =>
   });
 
   it("exposes explicit POST /api/v1/public/checkout/:token/refresh while keeping GET status observational", async () => {
-    const token = "y7j2mxeDpTPVXIS1YvEovtXfDW_baY8H";
+    const token = "CCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDD";
     const checkoutId = "22222222-2222-4222-8222-222222222222";
     const reconcileDetailed = vi.fn().mockResolvedValue({
       checkoutSessionId: checkoutId,

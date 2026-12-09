@@ -1,0 +1,109 @@
+{
+  "uid": "flowledger-payments-jobs",
+  "title": "FlowLedger Payments and Background Jobs",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "tags": ["flowledger", "payments", "jobs"],
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Reconciliation outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No reconciliation yet" } },
+      "targets": [
+        {
+          "expr": "sum by (provider, outcome) (rate(flowledger_reconciliation_total[5m]))",
+          "legendFormat": "{{provider}} / {{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Queue backlog",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "No queue samples" } },
+      "targets": [
+        {
+          "expr": "flowledger_queue_jobs",
+          "legendFormat": "{{queue}} {{state}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed and retried jobs",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No failures" } },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flowledger_jobs_total{outcome=~\"failure|permanent_failure\"}[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Worker heartbeat",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "STALE", "color": "red" },
+                "1": { "text": "FRESH", "color": "green" }
+              }
+            }
+          ],
+          "noValue": "No heartbeat"
+        }
+      },
+      "targets": [
+        {
+          "expr": "flowledger_worker_heartbeat_fresh{role=\"worker\"}",
+          "legendFormat": "heartbeat",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Webhook processing",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No webhooks" } },
+      "targets": [
+        {
+          "expr": "sum by (provider, outcome) (rate(flowledger_webhook_total[5m]))",
+          "legendFormat": "{{provider}} / {{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Crypto verification",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No crypto verifications" } },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flowledger_crypto_verification_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

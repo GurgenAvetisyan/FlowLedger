@@ -18,6 +18,7 @@ import {
   type ProviderCheckoutSession,
   type VerifiedProviderEvent,
 } from "./types.js";
+import { recordCryptoVerification, recordWebhook } from "../observability/index.js";
 
 const supportedEvents = new Set([
   "checkout.session.completed",
@@ -77,11 +78,13 @@ export class ProviderWebhookService {
         .where(
           and(eq(webhookEvents.provider, provider.id), eq(webhookEvents.providerEventId, event.id)),
         );
+      recordWebhook(provider.id, "ignored");
       return;
     }
 
     if (!event.objectId || !isProviderSessionId(provider.id, event.objectId)) {
       await this.quarantine(provider.id, event, "invalid_session_id", now);
+      recordWebhook(provider.id, "quarantined");
       return;
     }
 
@@ -92,6 +95,10 @@ export class ProviderWebhookService {
       const classified = classifyProviderError(error);
       if (classified.kind === "permanent") {
         await this.quarantine(provider.id, event, classified.code, now);
+        recordWebhook(provider.id, "quarantined");
+        if (provider.id === "local_crypto") {
+          recordCryptoVerification(classified.code);
+        }
         return;
       }
       await this.database
@@ -103,6 +110,7 @@ export class ProviderWebhookService {
         .where(
           and(eq(webhookEvents.provider, provider.id), eq(webhookEvents.providerEventId, event.id)),
         );
+      recordWebhook(provider.id, "retryable_failure");
       throw new Error("Authoritative provider state could not be retrieved", { cause: error });
     }
 
@@ -121,6 +129,7 @@ export class ProviderWebhookService {
         event.type !== "manual.reconciliation" &&
         ["processed", "ignored", "quarantined"].includes(storedEvent.outcome)
       ) {
+        recordWebhook(provider.id, "duplicate");
         return;
       }
 
@@ -140,6 +149,10 @@ export class ProviderWebhookService {
             diagnosticCode: applied.diagnosticCode,
           })
           .where(eq(webhookEvents.id, storedEvent.id));
+        recordWebhook(provider.id, "quarantined");
+        if (provider.id === "local_crypto") {
+          recordCryptoVerification(applied.diagnosticCode ?? "quarantined");
+        }
         return;
       }
 
@@ -147,6 +160,10 @@ export class ProviderWebhookService {
         .update(webhookEvents)
         .set({ outcome: "processed", processedAt: now, diagnosticCode: null })
         .where(eq(webhookEvents.id, storedEvent.id));
+      recordWebhook(provider.id, "processed");
+      if (provider.id === "local_crypto") {
+        recordCryptoVerification("verified");
+      }
     });
   }
 

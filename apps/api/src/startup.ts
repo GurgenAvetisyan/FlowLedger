@@ -5,6 +5,12 @@ import { createApp } from "./app.js";
 import type { AppConfig } from "./config.js";
 import { createDatabase } from "./db/client.js";
 import { createLogger } from "./logger.js";
+import {
+  createMetrics,
+  setServiceUp,
+  startMetricsServer,
+  type MetricsServerHandle,
+} from "./modules/observability/index.js";
 import { configureAuthRoutes } from "./modules/auth/routes.js";
 import { sessionCookieName, sessionCookieOptions } from "./modules/auth/cookies.js";
 import { LoginRateLimiter, PasswordChangeRateLimiter } from "./modules/auth/rate-limit.js";
@@ -481,6 +487,17 @@ export function createProductionRuntime(config: AppConfig) {
     },
   });
 
+  createMetrics("api", config.OBSERVABILITY_ENABLED);
+  setServiceUp(true);
+  let metricsServer: MetricsServerHandle | null = null;
+  if (config.OBSERVABILITY_ENABLED) {
+    metricsServer = startMetricsServer({
+      host: config.METRICS_HOST,
+      port: config.METRICS_PORT,
+      logger,
+    });
+  }
+
   const managedRedis = {
     connect: () => redis.connect(),
     close: async () => {
@@ -500,15 +517,25 @@ export function createProductionRuntime(config: AppConfig) {
     },
   };
 
+  const runtime = createRuntime({
+    app,
+    port: config.API_PORT,
+    shutdownTimeoutMs: config.SHUTDOWN_TIMEOUT_MS,
+    logger,
+    database,
+    redis: managedRedis,
+  });
+
   return {
     logger,
-    runtime: createRuntime({
-      app,
-      port: config.API_PORT,
-      shutdownTimeoutMs: config.SHUTDOWN_TIMEOUT_MS,
-      logger,
-      database,
-      redis: managedRedis,
-    }),
+    runtime: {
+      server: runtime.server,
+      start: () => runtime.start(),
+      shutdown: async (signal?: string) => {
+        setServiceUp(false);
+        await metricsServer?.close().catch(() => undefined);
+        await runtime.shutdown(signal);
+      },
+    },
   };
 }

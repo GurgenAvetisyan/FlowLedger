@@ -10,6 +10,7 @@ import type { Logger } from "pino";
 import { pinoHttp } from "pino-http";
 import { createLogger } from "./logger.js";
 import { HttpError, errorHandler } from "./middleware/errors.js";
+import { createHttpMetricsMiddleware, setDependencyUp } from "./modules/observability/index.js";
 
 export interface ReadinessDependencies {
   postgres: () => Promise<void>;
@@ -72,6 +73,7 @@ export function createApp({
   const allowedOrigins = new Set(corsOrigins);
 
   app.disable("x-powered-by");
+  app.use(createHttpMetricsMiddleware());
   app.use(
     pinoHttp({
       logger,
@@ -109,6 +111,8 @@ export function createApp({
         checkDependency(readiness.postgres, readinessTimeoutMs),
         checkDependency(readiness.redis, readinessTimeoutMs),
       ]);
+      setDependencyUp("postgres", postgres === "up");
+      setDependencyUp("redis", redis === "up");
       const ready = postgres === "up" && redis === "up";
       const payload = readinessResponseSchema.parse({
         status: ready ? "ready" : "not_ready",

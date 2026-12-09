@@ -1,0 +1,107 @@
+groups:
+  - name: flowledger-sandbox
+    rules:
+      # Sandbox defaults only — not validated production SLOs.
+      - alert: FlowLedgerApiUnavailable
+        expr: flowledger_service_up{role="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          environment: sandbox
+        annotations:
+          summary: FlowLedger API reports unavailable
+          description: API process gauge is down for more than 1 minute (sandbox default).
+
+      - alert: FlowLedgerWorkerHeartbeatStale
+        expr: flowledger_worker_heartbeat_fresh{role="worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          environment: sandbox
+        annotations:
+          summary: FlowLedger worker heartbeat is stale
+          description: Worker heartbeat freshness gauge is 0 for more than 2 minutes (sandbox default).
+
+      - alert: FlowLedgerPostgresUnavailable
+        expr: flowledger_dependency_up{dependency="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          environment: sandbox
+        annotations:
+          summary: PostgreSQL dependency check failing
+          description: API readiness probe reports postgres down (sandbox default).
+
+      - alert: FlowLedgerRedisUnavailable
+        expr: flowledger_dependency_up{dependency="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          environment: sandbox
+        annotations:
+          summary: Redis dependency check failing
+          description: API readiness probe reports redis down (sandbox default).
+
+      - alert: FlowLedgerElevatedHttpErrorRate
+        expr: |
+          (
+            sum(rate(flowledger_http_requests_total{status_class="5xx"}[5m]))
+            /
+            clamp_min(sum(rate(flowledger_http_requests_total[5m])), 0.01)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          environment: sandbox
+        annotations:
+          summary: Sustained HTTP 5xx error rate
+          description: More than 5% of requests are 5xx over 5 minutes with minimum traffic clamp (sandbox default).
+
+      - alert: FlowLedgerHighApiLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(flowledger_http_request_duration_seconds_bucket[5m]))
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+          environment: sandbox
+        annotations:
+          summary: Sustained high API p95 latency
+          description: HTTP p95 latency exceeded 1s for 10 minutes (sandbox default).
+
+      - alert: FlowLedgerGrowingQueueBacklog
+        expr: flowledger_queue_jobs{state="waiting"} > 50
+        for: 10m
+        labels:
+          severity: warning
+          environment: sandbox
+        annotations:
+          summary: Growing BullMQ waiting backlog
+          description: Waiting jobs exceeded 50 for 10 minutes (sandbox default).
+
+      - alert: FlowLedgerRepeatedJobFailures
+        expr: increase(flowledger_jobs_total{outcome="failure"}[15m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          environment: sandbox
+        annotations:
+          summary: Repeated background job failures
+          description: More than 10 failed jobs in 15 minutes (sandbox default).
+
+      - alert: FlowLedgerElevatedAiFallbackRate
+        expr: |
+          (
+            sum(rate(flowledger_ai_fallbacks_total[15m]))
+            /
+            clamp_min(sum(rate(flowledger_ai_requests_total[15m])), 0.01)
+          ) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+          environment: sandbox
+        annotations:
+          summary: Elevated AI fallback rate
+          description: AI fallbacks exceed 50% of AI requests over 15 minutes (sandbox default).

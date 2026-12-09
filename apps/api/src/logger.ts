@@ -1,4 +1,5 @@
 import { pino, type Logger } from "pino";
+import { getActiveTraceContext } from "./modules/observability/otel.js";
 
 const redactedPaths = [
   "password",
@@ -51,6 +52,13 @@ export function createLogger(level = "info"): Logger {
     redact: {
       paths: redactedPaths,
       censor: "[REDACTED]",
+    },
+    mixin() {
+      const { traceId, spanId } = getActiveTraceContext();
+      return {
+        ...(traceId ? { trace_id: traceId } : {}),
+        ...(spanId ? { span_id: spanId } : {}),
+      };
     },
   });
 }

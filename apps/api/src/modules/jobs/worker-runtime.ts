@@ -57,6 +57,14 @@ import {
 import { getQueueCounts, createOpsQueue } from "./ops.js";
 import { PaymentJobQueue } from "./queue.js";
 import { registerJobSchedulers } from "./schedules.js";
+import {
+  createMetrics,
+  setQueueGauge,
+  setServiceUp,
+  setWorkerHeartbeatFresh,
+  startMetricsServer,
+  type MetricsServerHandle,
+} from "../observability/index.js";
 
 const HEALTH_HEARTBEAT_INTERVAL_MS = Math.max(
   5_000,
@@ -295,6 +303,16 @@ export async function createWorkerRuntime(config: AppConfig) {
     ownershipLeaseMs: config.OPERATIONS_AGENT_OWNERSHIP_LEASE_MS,
   });
 
+  createMetrics("worker", config.OBSERVABILITY_ENABLED);
+  setServiceUp(true);
+  const metricsServer: MetricsServerHandle | null = config.OBSERVABILITY_ENABLED
+    ? startMetricsServer({
+        host: config.METRICS_HOST,
+        port: config.METRICS_PORT,
+        logger,
+      })
+    : null;
+
   const refreshHealth = async (nextStatus: WorkerHealthSnapshot["status"], error?: string) => {
     status = nextStatus;
     const queueCounts = await getQueueCounts(opsQueue)
@@ -315,6 +333,14 @@ export async function createWorkerRuntime(config: AppConfig) {
       queue: queueCounts,
       error,
     };
+    if (queueCounts) {
+      setQueueGauge(FLOWLEDGER_QUEUE_NAME, "waiting", queueCounts.waiting);
+      setQueueGauge(FLOWLEDGER_QUEUE_NAME, "active", queueCounts.active);
+      setQueueGauge(FLOWLEDGER_QUEUE_NAME, "failed", queueCounts.failed);
+      setQueueGauge(FLOWLEDGER_QUEUE_NAME, "delayed", queueCounts.delayed);
+    }
+    setWorkerHeartbeatFresh(status === "ready" || status === "draining");
+    setServiceUp(status === "ready" || status === "draining");
     await writeWorkerHealth(snapshot);
     await publishWorkerHealthToRedis(producerConnection, snapshot).catch(() => undefined);
   };
@@ -458,9 +484,13 @@ export async function createWorkerRuntime(config: AppConfig) {
           })(),
           config.SHUTDOWN_TIMEOUT_MS,
         );
+        await metricsServer?.close().catch(() => undefined);
+        setServiceUp(false);
+        setWorkerHeartbeatFresh(false);
         await refreshHealth("stopped");
       } catch (error) {
         logSanitizedError(logger, "Worker shutdown incomplete", error);
+        await metricsServer?.close().catch(() => undefined);
         await refreshHealth("stopped", "shutdown_incomplete");
         throw error;
       }

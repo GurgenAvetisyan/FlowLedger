@@ -11,11 +11,17 @@ import {
 import { logSanitizedError } from "../../logger.js";
 import type { ProviderReconciliationService } from "../payment-providers/reconciliation-service.js";
 import { classifyProviderError } from "../payment-providers/types.js";
-import { DEFAULT_JOB_BATCH_SIZE, JOB_NAMES } from "./constants.js";
+import { DEFAULT_JOB_BATCH_SIZE, FLOWLEDGER_QUEUE_NAME, JOB_NAMES } from "./constants.js";
 import type { JobDiscoveryService } from "./discovery.js";
 import { PermanentJobError } from "./errors.js";
 import { parseJobPayload } from "./payloads.js";
 import { ReconciliationRetryTracker } from "./retry-tracker.js";
+import {
+  recordJobResult,
+  recordReconciliation,
+  tracedJob,
+  tracedReconciliation,
+} from "../observability/index.js";
 
 type Db = Database["db"];
 
@@ -62,7 +68,16 @@ export class PaymentJobHandlers {
     );
 
     try {
-      const result = await this.dispatch(parsed);
+      const result = await tracedJob(FLOWLEDGER_QUEUE_NAME, parsed.name, () =>
+        this.dispatch(parsed),
+      );
+      const durationSeconds = (Date.now() - startedAt) / 1000;
+      recordJobResult({
+        queue: FLOWLEDGER_QUEUE_NAME,
+        job: parsed.name,
+        outcome: "success",
+        durationSeconds,
+      });
       this.deps.logger.info(
         {
           jobId: job.id,
@@ -74,6 +89,14 @@ export class PaymentJobHandlers {
       );
       return result;
     } catch (error) {
+      const durationSeconds = (Date.now() - startedAt) / 1000;
+      const permanent = error instanceof PermanentJobError;
+      recordJobResult({
+        queue: FLOWLEDGER_QUEUE_NAME,
+        job: parsed.name,
+        outcome: permanent ? "permanent_failure" : "failure",
+        durationSeconds,
+      });
       logSanitizedError(this.deps.logger, "Background job failed", error, {
         jobId: String(job.id ?? ""),
         jobName: parsed.name,
@@ -107,7 +130,15 @@ export class PaymentJobHandlers {
 
   private async reconcileOne(checkoutSessionId: string): Promise<Record<string, unknown>> {
     const now = new Date();
-    const result = await this.deps.reconciliation.reconcileDetailed(checkoutSessionId, now);
+    const started = Date.now();
+    const result = await tracedReconciliation("unknown", () =>
+      this.deps.reconciliation.reconcileDetailed(checkoutSessionId, now),
+    );
+    recordReconciliation({
+      provider: result.provider,
+      outcome: result.outcome,
+      durationSeconds: (Date.now() - started) / 1000,
+    });
     if (result.outcome === "reconciled" || result.outcome === "skipped") {
       this.retryTracker.recordSuccess(checkoutSessionId);
       return {

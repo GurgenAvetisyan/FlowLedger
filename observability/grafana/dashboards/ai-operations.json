@@ -1,0 +1,96 @@
+{
+  "uid": "flowledger-ai-operations",
+  "title": "FlowLedger AI and Operations",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "tags": ["flowledger", "ai", "operations"],
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "AI provider request rate",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No AI traffic" } },
+      "targets": [
+        {
+          "expr": "sum by (surface, provider, outcome) (rate(flowledger_ai_requests_total[5m]))",
+          "legendFormat": "{{surface}} / {{provider}} / {{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "AI inference latency",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s", "noValue": "No latency samples" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, surface) (rate(flowledger_ai_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{surface}} p95",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "AI fallback rate",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "noValue": "No fallbacks" } },
+      "targets": [
+        {
+          "expr": "sum(rate(flowledger_ai_fallbacks_total[15m])) / clamp_min(sum(rate(flowledger_ai_requests_total[15m])), 0.001)",
+          "legendFormat": "fallback ratio",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Operations Agent outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No investigations" } },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flowledger_operations_investigations_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Tool execution outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No tool calls" } },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flowledger_operations_tool_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Timeouts and cancellations",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "No timeouts/cancellations" } },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flowledger_operations_investigations_total{outcome=~\"timed_out|cancelled\"}[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}
