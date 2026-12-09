@@ -399,18 +399,42 @@ describe("Operations Agent reliability, grounding, and security regression suite
 
     it("cancels an in-flight slow provider HTTP request promptly via AbortSignal", async () => {
       let serverSawClose = false;
-      const baseUrl = await startMockServer((req, _body, res) => {
-        req.on("close", () => {
-          serverSawClose = true;
-        });
-        const slow = setTimeout(() => {
-          if (!res.writableEnded) {
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
-          }
-        }, 10_000);
-        slow.unref();
+      let resolveRequestStarted!: () => void;
+      const requestStarted = new Promise<void>((resolve) => {
+        resolveRequestStarted = resolve;
       });
+      let resolveConnectionClosed!: () => void;
+      const connectionClosed = new Promise<void>((resolve) => {
+        resolveConnectionClosed = resolve;
+      });
+
+      // Use a dedicated server so close detection is armed when headers arrive,
+      // not only after the request body `end` event (which races with abort).
+      const server = createServer((req, res) => {
+        const markClosed = () => {
+          if (serverSawClose) return;
+          serverSawClose = true;
+          resolveConnectionClosed();
+        };
+        req.on("aborted", markClosed);
+        req.on("close", markClosed);
+        resolveRequestStarted();
+
+        req.on("data", () => undefined);
+        req.on("end", () => {
+          const slow = setTimeout(() => {
+            if (!res.writableEnded) {
+              res.setHeader("Content-Type", "application/json");
+              res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
+            }
+          }, 10_000);
+          slow.unref();
+        });
+      });
+      serversToClose.push(server);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+      const addr = server.address() as AddressInfo;
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
 
       const provider = new OpenAiCompatibleOperationsProvider({
         baseUrl,
@@ -421,9 +445,8 @@ describe("Operations Agent reliability, grounding, and security regression suite
 
       const controller = new AbortController();
       const started = Date.now();
-      setTimeout(() => controller.abort(), 120);
 
-      const result = await runBoundedOperationsAgentLoop({
+      const loopPromise = runBoundedOperationsAgentLoop({
         investigationId: INV_ID,
         operatorUserId: OP_ID,
         question: "Check service health",
@@ -440,6 +463,30 @@ describe("Operations Agent reliability, grounding, and security regression suite
         grantedScopes: SCOPES,
         signal: controller.signal,
       });
+
+      await Promise.race([
+        requestStarted,
+        new Promise<never>((_, reject) => {
+          setTimeout(
+            () =>
+              reject(new Error("Timed out waiting for provider HTTP request to reach mock server")),
+            2_000,
+          );
+        }),
+      ]);
+      controller.abort();
+
+      const result = await loopPromise;
+
+      await Promise.race([
+        connectionClosed,
+        new Promise<never>((_, reject) => {
+          setTimeout(
+            () => reject(new Error("Timed out waiting for aborted HTTP connection close")),
+            2_000,
+          );
+        }),
+      ]);
 
       const elapsedMs = Date.now() - started;
       expect(result.status).toBe("cancelled");
