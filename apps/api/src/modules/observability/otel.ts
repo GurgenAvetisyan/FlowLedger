@@ -1,7 +1,7 @@
 import { diag, DiagConsoleLogger, DiagLogLevel, trace } from "@opentelemetry/api";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { Resource } from "@opentelemetry/resources";
+import { resourceFromAttributes } from "@opentelemetry/resources";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
 
@@ -35,7 +35,7 @@ export async function startOpenTelemetry(config: OpenTelemetryRuntimeConfig): Pr
       : undefined;
 
     sdk = new NodeSDK({
-      resource: new Resource({
+      resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: config.serviceName,
         [ATTR_SERVICE_VERSION]: config.serviceVersion,
         "deployment.environment": process.env.NODE_ENV ?? "development",
@@ -64,12 +64,11 @@ export async function startOpenTelemetry(config: OpenTelemetryRuntimeConfig): Pr
           },
           "@opentelemetry/instrumentation-ioredis": { enabled: true },
           "@opentelemetry/instrumentation-redis": { enabled: false },
-          "@opentelemetry/instrumentation-redis-4": { enabled: false },
         }),
       ],
     });
 
-    await sdk.start();
+    sdk.start();
     started = true;
   } catch {
     sdk = null;
@@ -79,13 +78,19 @@ export async function startOpenTelemetry(config: OpenTelemetryRuntimeConfig): Pr
 
 export async function shutdownOpenTelemetry(): Promise<void> {
   if (!sdk) return;
+  const active = sdk;
+  sdk = null;
+  started = false;
   try {
-    await sdk.shutdown();
+    // Bound shutdown so a unreachable OTLP endpoint cannot hang process exit.
+    await Promise.race([
+      active.shutdown(),
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 1_000);
+      }),
+    ]);
   } catch {
     // Ignore shutdown exporter failures.
-  } finally {
-    sdk = null;
-    started = false;
   }
 }
 
